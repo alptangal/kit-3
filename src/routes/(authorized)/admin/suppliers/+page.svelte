@@ -4,7 +4,7 @@
 	import { Button, DataTable, Pagination, AlertDialog, Badge, Spinner } from '$components/element';
 	import type { DataTableColumn } from '$components/element/datatable';
 	import { Modal } from '$components/modal';
-	import { EmailInput, ImageUpload, Input, Label, PhoneInput, Select, Switch, TextField, Textarea, AddressInput, Description } from '$components/form';
+	import { EmailInput, ImageUpload, Input, Label, PhoneInput, Select, Switch, TextField, Textarea, AddressInput, Description, InputDatetime } from '$components/form';
 	import { Icon } from '$components/element/icon';
 	import { iconify } from '$assets/icons/iconify';
 	import type { Size } from '$components/interface';
@@ -5712,7 +5712,7 @@
 						<div data-field="po-expected">
 						  <TextField name="po-expected">
 						    <Label>{pageContents.poModal.expectedAt[lang]}</Label>
-						    <input class="admin-input" type="date" min={poExpectedMin} bind:value={poForm.expectedAt} disabled={poSubmitting} />
+						    <InputDatetime bind:value={poForm.expectedAt} hideTime datePicker clearable minDate={poExpectedMin} format={lang === "vi" ? "dmy" : "mdy"} disabled={poSubmitting} aria-label={pageContents.poModal.expectedAt[lang]} />
 						  </TextField>
 						</div>
 					</div>
@@ -5813,7 +5813,8 @@
 								</div>
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemQuantity[lang]}</span>
-									<input class="admin-input po-item-num" type="number" min="1" step="1" bind:value={item.quantity} disabled={poSubmitting} placeholder={pageContents.poModal.itemQuantity[lang]} />
+									<Input class="po-item-num" type="number" value={item.quantity > 0 ? String(item.quantity) : ""} disabled={poSubmitting} placeholder={pageContents.poModal.itemQuantity[lang]}
+					  events={[{ events: { input(e) { const v = Number((e as { target?: HTMLInputElement }).target?.value); item.quantity = Number.isFinite(v) && v > 0 ? v : 0; } } }]} />
 								</div>
 								<!-- B50 (m21047): đơn vị nhập — gợi ý từ units variant, cho gõ mới -->
 								<div class="po-item-field">
@@ -5833,16 +5834,17 @@
 								<!-- B50 (m21047): giá nhập dự kiến fill từ PO gần nhất — user sửa được -->
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemExpectedCost[lang]}</span>
-									<input class="admin-input po-item-num" type="number" min="0" step="any" bind:value={item.unitCost} disabled={poSubmitting} placeholder={pageContents.poModal.itemExpectedCost[lang]} />
+									<Input class="po-item-num" type="number" value={item.unitCost > 0 ? String(item.unitCost) : ""} disabled={poSubmitting} placeholder={pageContents.poModal.itemExpectedCost[lang]}
+					  events={[{ events: { input(e) { const v = Number((e as { target?: HTMLInputElement }).target?.value); item.unitCost = Number.isFinite(v) && v > 0 ? v : 0; } } }]} />
 								</div>
 								<!-- B49 (chain B): input unitCost ĐÃ LOẠI BỎ khỏi form (giữ trong type = 0) -->
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemLot[lang]}</span>
-									<input class="admin-input po-item-lot" type="text" bind:value={item.lotNumber} disabled={poSubmitting} placeholder={pageContents.poModal.itemLot[lang]} />
+									<Input class="po-item-lot" bind:value={item.lotNumber} disabled={poSubmitting} placeholder={pageContents.poModal.itemLot[lang]} />
 								</div>
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemExpires[lang]}</span>
-									<input class="admin-input po-item-date" type="date" bind:value={item.expiresAt} disabled={poSubmitting} />
+									<InputDatetime bind:value={item.expiresAt} hideTime datePicker clearable disabled={poSubmitting} aria-label={pageContents.poModal.itemExpires[lang]} />
 								</div>
 							</div>
 						{/each}
@@ -6069,9 +6071,9 @@
 					<div class="form-error-banner" role="alert">{quickCreateError}</div>
 				{/if}
 				{#if quickCreateKind === 'supplier'}
-					<div class="form-field">
+					<div class="form-field" data-test="quick-create-name">
 						<span class="form-label">{pageContents.poModal.quickCreateName[lang]} *</span>
-						<input class="admin-input" type="text" bind:value={quickCreateName} disabled={quickCreateBusy} data-test="quick-create-name" />
+						<Input bind:value={quickCreateName} disabled={quickCreateBusy} />
 					</div>
 					<div class="form-field">
 						<span class="form-label">{pageContents.poModal.quickCreatePhone[lang]}</span>
@@ -6082,9 +6084,9 @@
 						<EmailInput bind:value={quickCreateEmail} disabled={quickCreateBusy} />
 					</div>
 				{:else if quickCreateKind === 'branch'}
-					<div class="form-field">
+					<div class="form-field" data-test="quick-create-name">
 						<span class="form-label">{pageContents.poModal.quickCreateName[lang]} *</span>
-						<input class="admin-input" type="text" bind:value={quickCreateName} disabled={quickCreateBusy} data-test="quick-create-name" />
+						<Input bind:value={quickCreateName} disabled={quickCreateBusy} />
 					</div>
 				{:else}
 					<div class="form-field">
@@ -6101,15 +6103,15 @@
 					</div>
 					<div class="form-field">
 						<span class="form-label">{pageContents.poModal.quickCreateSku[lang]} *</span>
-						<input class="admin-input" type="text" bind:value={quickCreateSku} disabled={quickCreateBusy} />
+						<Input bind:value={quickCreateSku} disabled={quickCreateBusy} />
 					</div>
 					<div class="form-field">
 						<span class="form-label">{pageContents.poModal.quickCreateDisplayName[lang]} *</span>
-						<input class="admin-input" type="text" bind:value={quickCreateDisplayName} disabled={quickCreateBusy} />
+						<Input bind:value={quickCreateDisplayName} disabled={quickCreateBusy} />
 					</div>
 					<div class="form-field">
 						<span class="form-label">{pageContents.poModal.quickCreatePrice[lang]}</span>
-						<input class="admin-input" type="number" min="0" step="any" bind:value={quickCreatePrice} disabled={quickCreateBusy} />
+						<Input type="number" bind:value={quickCreatePrice} disabled={quickCreateBusy} />
 					</div>
 				{/if}
 			</Modal.Container.Body>
@@ -6202,11 +6204,11 @@
 							<div class="po-review-row"><span>{pageContents.poModal.quickCreateSku[lang]}</span><strong>{variantDetail.sku ?? '—'}</strong></div>
 							<div class="form-field" data-field="variant-detail-name">
 								<span class="form-label">{pageContents.poModal.quickCreateDisplayName[lang]}</span>
-								<input class="admin-input" type="text" bind:value={variantDetailDisplayName} disabled={variantDetailBusy} maxlength="200" />
+								<Input bind:value={variantDetailDisplayName} disabled={variantDetailBusy} maxLength={200} />
 							</div>
 							<div class="form-field" data-field="variant-detail-price">
 								<span class="form-label">{pageContents.poModal.variantDetailPriceLabel[lang]}</span>
-								<input class="admin-input" type="number" min="0" step="any" bind:value={variantDetailPrice} disabled={variantDetailBusy} />
+								<Input type="number" bind:value={variantDetailPrice} disabled={variantDetailBusy} />
 							</div>
 							{#if variantDetailError}<p class="form-hint form-hint--error">{variantDetailError}</p>{/if}
 						</div>
@@ -6388,11 +6390,7 @@
 				{/if}
 				<label class="form-field">
 					<span class="form-label">{pageContents.statusModal.status[lang]}</span>
-					<select class="admin-select" bind:value={newStatus} disabled={statusBusy}>
-						{#each PO_STATUSES as status (status)}
-							<option value={status}>{poStatusLabel(status)}</option>
-						{/each}
-					</select>
+					<Select class="admin-filter-select" size="sm" bind:value={newStatus} options={poStatusOptions} clearable={false} disabled={statusBusy} />
 				</label>
 			</Modal.Container.Body>
 			<Modal.Container.Footer>
@@ -7326,7 +7324,8 @@
 	}
 
 	/* B53 (m26523): input date expectedAt khớp chiều cao Input component (min-height chuẩn size-md) */
-	:global(.supplier-modal-root [data-field='po-expected'] .admin-input) { min-height: 2.875rem; }
+	:global(.supplier-modal-root [data-field='po-expected'] .admin-input),
+	:global(.supplier-modal-root [data-field='po-expected'] .input-datetime-root) { min-height: 2.875rem; }
 
 	/* B49 (chain B): bọc label nhỏ trên mỗi field trong hàng item */
 	.po-item-field {

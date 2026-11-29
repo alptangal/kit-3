@@ -1676,7 +1676,11 @@ let searching = $state(false);
 	{/if}
 
 	<!-- ── Pagination server-side ── -->
-	<footer class="admin-pagination" class:pagination-pop={paginationPopped && isMobile}>
+	<footer
+		class="admin-pagination"
+		class:pagination-collapsed={scrollActive && isMobile}
+		class:pagination-pop={paginationPopped && isMobile}
+	>
 		<span class="total-count">{pageContents.totalCount[lang].replace('{n}', String(total))}</span>
 		<div class="page-controls">
 			<Pagination
@@ -1689,7 +1693,7 @@ let searching = $state(false);
 				aria-label={pageContents.title[lang]}
 			/>
 			<label class="page-size">
-				<span>{lang === 'vi' ? 'Row/trang' : 'Rows per page'}</span>
+				<span class="page-size-label">{lang === 'vi' ? 'Row/trang' : 'Rows per page'}</span>
 				<select
 					class="admin-select"
 					value={pageSize}
@@ -1879,31 +1883,44 @@ let searching = $state(false);
 						<div class="variant-rows">
 							{#each Object.entries(formData.variantAttributes) as [attrName, values], i (attrName)}
 								<div class="variant-row">
-									<input
-										class="modal-input"
+									<Input
+										class="attr-input"
 										placeholder={pageContents.attrNamePlaceholder[lang]}
 										value={attrName}
-										oninput={(e) => {
-											const newName = (e.target as HTMLInputElement).value;
-											if (newName !== attrName) {
-												const newAttrs = { ...formData.variantAttributes };
-												delete newAttrs[attrName];
-												if (newName) newAttrs[newName] = values;
-												formData.variantAttributes = newAttrs;
+										events={[
+											{
+												events: {
+													input(e) {
+														const newName = ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '';
+														if (newName !== attrName) {
+															const newAttrs = { ...formData.variantAttributes };
+															delete newAttrs[attrName];
+															if (newName) newAttrs[newName] = values;
+															formData.variantAttributes = newAttrs;
+														}
+													}
+												}
 											}
-										}}
+										]}
 									/>
-									<input
-										class="modal-input"
+									<Input
+										class="attr-input"
 										placeholder={pageContents.attrValuesPlaceholder[lang]}
 										value={values.join(', ')}
-										oninput={(e) => {
-											const newValues = (e.target as HTMLInputElement).value
-												.split(',')
-												.map((v) => v.trim())
-												.filter(Boolean);
-											formData.variantAttributes = { ...formData.variantAttributes, [attrName]: newValues };
-										}}
+										events={[
+											{
+												events: {
+													input(e) {
+														const raw = ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '';
+														const newValues = raw
+															.split(',')
+															.map((v) => v.trim())
+															.filter(Boolean);
+														formData.variantAttributes = { ...formData.variantAttributes, [attrName]: newValues };
+													}
+												}
+											}
+										]}
 									/>
 									<Button
 										variant="ghost"
@@ -2471,12 +2488,24 @@ let searching = $state(false);
 	}
 
 	.admin-select {
-		padding: 0.375rem 0.625rem;
+		height: 2.25rem;
+		padding: 0 0.5rem;
 		border-radius: 0.5rem;
 		border: 1px solid var(--default-300);
-		background: var(--background);
+		background: var(--default-50, transparent);
 		color: var(--foreground);
-		font-size: 0.875rem;
+		font-size: 0.85rem;
+		cursor: pointer;
+
+		&:disabled {
+			opacity: var(--disabled-opacity, 0.5);
+			cursor: not-allowed;
+		}
+
+		option {
+			background: var(--default-200);
+			color: var(--foreground);
+		}
 	}
 
 	// Component Select trong captionTools (searchable category/brand): class đặt
@@ -2569,12 +2598,19 @@ let searching = $state(false);
 
 	.admin-pagination {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
 		justify-content: space-between;
-		gap: 0.75rem;
-		padding-top: 0.25rem;
+		align-items: center;
+		gap: 1rem;
+		flex-wrap: wrap;
+	}
 
+	.admin-pagination {
+		transition: opacity 150ms ease;
+	}
+
+	.pagination-collapsed.admin-pagination {
+		opacity: 0;
+		pointer-events: none;
 	}
 
 	/* B56: pop-anim (pattern suppliers — flash khi pagination hiện lại đáy). */
@@ -2599,8 +2635,8 @@ let searching = $state(false);
 	}
 
 	.total-count {
-		font-size: 0.875rem;
-		color: var(--muted);
+		font-size: 0.85rem;
+		color: var(--foreground-500);
 	}
 
 	.page-controls {
@@ -2611,20 +2647,14 @@ let searching = $state(false);
 	}
 
 	.page-size {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
-		gap: 0.375rem;
-		font-size: 0.875rem;
-		color: var(--muted);
+		gap: 0.5rem;
+	}
 
-		select {
-			padding: 0.25rem 0.5rem;
-			border-radius: 0.375rem;
-			border: 1px solid var(--default-300);
-			background: var(--background);
-			color: var(--foreground);
-			font-size: 0.8125rem;
-		}
+	.page-size-label {
+		font-size: 0.8rem;
+		color: var(--foreground-500);
 	}
 
 	.modal-title {
@@ -2666,20 +2696,9 @@ let searching = $state(false);
 		font: inherit;
 	}
 
-	.modal-input {
+	.variant-row :global(.input-root) {
 		flex: 1;
 		min-width: 0;
-		padding: 0.5rem 0.75rem;
-		border-radius: 0.5rem;
-		border: 1px solid var(--default-300);
-		background: var(--background);
-		color: var(--foreground);
-		font: inherit;
-
-		&:focus {
-			outline: 2px solid var(--primary);
-			outline-offset: -1px;
-		}
 	}
 
 	.variant-block {

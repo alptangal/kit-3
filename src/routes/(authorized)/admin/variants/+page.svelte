@@ -1724,7 +1724,11 @@
 	{/if}
 
 	<!-- ── Pagination server-side ── -->
-	<footer class="admin-pagination" class:pagination-pop={paginationPopped && isMobile}>
+	<footer
+		class="admin-pagination"
+		class:pagination-collapsed={scrollActive && isMobile}
+		class:pagination-pop={paginationPopped && isMobile}
+	>
 		<span class="total-count">{pageContents.totalCount[lang].replace('{n}', String(total))}</span>
 		<div class="page-controls">
 			<Pagination
@@ -1737,7 +1741,7 @@
 				aria-label={pageContents.title[lang]}
 			/>
 			<label class="page-size">
-				<span>{pageContents.rowsPerPage[lang]}</span>
+				<span class="page-size-label">{pageContents.rowsPerPage[lang]}</span>
 				<select
 					class="admin-select"
 					value={pageSize}
@@ -1939,30 +1943,42 @@
 					<div class="attr-rows">
 						{#each Object.entries(formData.attributes) as [attrName, attrValue], i (attrName)}
 							<div class="variant-row">
-								<input
-									class="modal-input"
+								<Input
+									class="attr-input"
 									placeholder={pageContents.attrNamePlaceholder[lang]}
 									value={attrName}
-									oninput={(e) => {
-										const newName = (e.target as HTMLInputElement).value;
-										if (newName !== attrName) {
-											const newAttrs = { ...formData.attributes };
-											delete newAttrs[attrName];
-											if (newName) newAttrs[newName] = attrValue;
-											formData.attributes = newAttrs;
+									events={[
+										{
+											events: {
+												input(e) {
+													const newName = ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '';
+													if (newName !== attrName) {
+														const newAttrs = { ...formData.attributes };
+														delete newAttrs[attrName];
+														if (newName) newAttrs[newName] = attrValue;
+														formData.attributes = newAttrs;
+													}
+												}
+											}
 										}
-									}}
+									]}
 								/>
-								<input
-									class="modal-input"
+								<Input
+									class="attr-input"
 									placeholder={pageContents.attrValuePlaceholder[lang]}
 									value={attrValue}
-									oninput={(e) => {
-										formData.attributes = {
-											...formData.attributes,
-											[attrName]: (e.target as HTMLInputElement).value
-										};
-									}}
+									events={[
+										{
+											events: {
+												input(e) {
+													formData.attributes = {
+														...formData.attributes,
+														[attrName]: ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? ''
+													};
+												}
+											}
+										}
+									]}
 								/>
 								<Button
 									variant="ghost"
@@ -2039,27 +2055,9 @@
 							<div class="units-rows">
 								{#each formData.units as unit, i (i)}
 									<div class="units-row" data-test={`variant-unit-${i}`}>
-										<input
-											class="modal-input"
-											placeholder={pageContents.unitName[lang]}
-											bind:value={unit.name}
-										/>
-										<input
-											class="modal-input units-factor"
-											type="number"
-											min="1"
-											step="1"
-											disabled={i === 0}
-											bind:value={unit.factor}
-											aria-label={pageContents.unitFactor[lang]}
-										/>
-										<input
-											class="modal-input units-price"
-											type="number"
-											min="0"
-											placeholder={pageContents.unitPrice[lang]}
-											bind:value={unit.price}
-										/>
+										<Input bind:value={unit.name} placeholder={pageContents.unitName[lang]} />
+										<Input class="units-factor" type="number" bind:value={unit.factor} disabled={i === 0} />
+										<Input class="units-price" type="number" bind:value={unit.price} placeholder={pageContents.unitPrice[lang]} />
 										{#if i > 0}
 											<Button
 												variant="ghost"
@@ -2740,12 +2738,24 @@
 	}
 
 	.admin-select {
-		padding: 0.375rem 0.5rem;
-		border-radius: 0.375rem;
+		height: 2.25rem;
+		padding: 0 0.5rem;
+		border-radius: 0.5rem;
 		border: 1px solid var(--default-300);
-		background: var(--background);
+		background: var(--default-50, transparent);
 		color: var(--foreground);
-		font-size: 0.8125rem;
+		font-size: 0.85rem;
+		cursor: pointer;
+
+		&:disabled {
+			opacity: var(--disabled-opacity, 0.5);
+			cursor: not-allowed;
+		}
+
+		option {
+			background: var(--default-200);
+			color: var(--foreground);
+		}
 	}
 
 	.admin-state {
@@ -2790,12 +2800,19 @@
 
 	.admin-pagination {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
 		justify-content: space-between;
-		gap: 0.75rem;
-		padding-top: 0.25rem;
+		align-items: center;
+		gap: 1rem;
+		flex-wrap: wrap;
+	}
 
+	.admin-pagination {
+		transition: opacity 150ms ease;
+	}
+
+	.pagination-collapsed.admin-pagination {
+		opacity: 0;
+		pointer-events: none;
 	}
 
 	/* B56: pop-anim (pattern suppliers — flash khi pagination hiện lại đáy). */
@@ -2820,8 +2837,8 @@
 	}
 
 	.total-count {
-		font-size: 0.875rem;
-		color: var(--muted);
+		font-size: 0.85rem;
+		color: var(--foreground-500);
 	}
 
 	.page-controls {
@@ -2832,20 +2849,14 @@
 	}
 
 	.page-size {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
-		gap: 0.375rem;
-		font-size: 0.875rem;
-		color: var(--muted);
+		gap: 0.5rem;
+	}
 
-		select {
-			padding: 0.25rem 0.5rem;
-			border-radius: 0.375rem;
-			border: 1px solid var(--default-300);
-			background: var(--background);
-			color: var(--foreground);
-			font-size: 0.8125rem;
-		}
+	.page-size-label {
+		font-size: 0.8rem;
+		color: var(--foreground-500);
 	}
 
 	.grid-2 {
@@ -2926,17 +2937,18 @@
 		display: flex;
 		align-items: center;
 		gap: 0.4rem;
-
-		.modal-input {
-			flex: 1;
-		}
 	}
 
-	.units-factor {
+	.units-row :global(.input-root) {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.units-row :global(.input-root.units-factor) {
 		flex: 0 0 5.5rem !important;
 	}
 
-	.units-price {
+	.units-row :global(.input-root.units-price) {
 		flex: 0 0 8rem !important;
 	}
 
@@ -2946,20 +2958,9 @@
 		margin: 0;
 	}
 
-	.modal-input {
+	.variant-row :global(.input-root) {
 		flex: 1;
 		min-width: 0;
-		padding: 0.5rem 0.75rem;
-		border-radius: 0.5rem;
-		border: 1px solid var(--default-300);
-		background: var(--background);
-		color: var(--foreground);
-		font: inherit;
-
-		&:focus {
-			outline: 2px solid var(--primary);
-			outline-offset: -1px;
-		}
 	}
 
 	.attr-fieldset {

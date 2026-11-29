@@ -1427,9 +1427,9 @@
 
 	<!-- ── Pagination server-side ── -->
 	<footer
-	class="admin-pagination"
-	class:pagination-collapsed={scrollActive && isMobile}
-	class:pagination-pop={paginationPopped && isMobile}
+		class="admin-pagination"
+		class:pagination-collapsed={scrollActive && isMobile}
+		class:pagination-pop={paginationPopped && isMobile}
 	>
 		<span class="total-count">{pageContents.totalCount[lang].replace('{n}', String(total))}</span>
 		<div class="page-controls">
@@ -1443,7 +1443,7 @@
 				aria-label={pageContents.title[lang]}
 			/>
 			<label class="page-size">
-				<span>{lang === 'vi' ? 'Row/trang' : 'Rows per page'}</span>
+				<span class="page-size-label">{lang === 'vi' ? 'Row/trang' : 'Rows per page'}</span>
 				<select
 					class="admin-select"
 					value={pageSize}
@@ -2196,11 +2196,10 @@
 
 	.admin-pagination {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
 		justify-content: space-between;
-		gap: 0.75rem;
-		padding-top: 0.25rem;
+		align-items: center;
+		gap: 1rem;
+		flex-wrap: wrap;
 	}
 
 	/* B56: pagination pop-anim (clone suppliers — flash khi hiện lại đáy). */
@@ -2233,8 +2232,8 @@
 	}
 
 	.total-count {
-		font-size: 0.875rem;
-		color: var(--muted);
+		font-size: 0.85rem;
+		color: var(--foreground-500);
 	}
 
 	.page-controls {
@@ -2245,19 +2244,34 @@
 	}
 
 	.page-size {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
-		gap: 0.375rem;
-		font-size: 0.875rem;
-		color: var(--muted);
+		gap: 0.5rem;
+	}
 
-		select {
-			padding: 0.25rem 0.5rem;
-			border-radius: 0.375rem;
-			border: 1px solid var(--default-300);
-			background: var(--background);
+	.page-size-label {
+		font-size: 0.8rem;
+		color: var(--foreground-500);
+	}
+
+	.admin-select {
+		height: 2.25rem;
+		padding: 0 0.5rem;
+		border-radius: 0.5rem;
+		border: 1px solid var(--default-300);
+		background: var(--default-50, transparent);
+		color: var(--foreground);
+		font-size: 0.85rem;
+		cursor: pointer;
+
+		&:disabled {
+			opacity: var(--disabled-opacity, 0.5);
+			cursor: not-allowed;
+		}
+
+		option {
+			background: var(--default-200);
 			color: var(--foreground);
-			font-size: 0.8125rem;
 		}
 	}
 
