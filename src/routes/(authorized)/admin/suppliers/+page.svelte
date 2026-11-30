@@ -5,6 +5,7 @@
 	import type { DataTableColumn } from '$components/element/datatable';
 	import { Modal } from '$components/modal';
 	import { EmailInput, ImageUpload, Input, Label, PhoneInput, Select, Switch, TextField, Textarea, AddressInput, Description, InputDatetime } from '$components/form';
+	import { Checkbox } from '$components/form/checkbox';
 	import { Icon } from '$components/element/icon';
 	import { iconify } from '$assets/icons/iconify';
 	import type { Size } from '$components/interface';
@@ -389,8 +390,38 @@
 		variantDetailEdit: { vi: "Sửa thông tin", en: "Edit details" },
 		variantDetailSave: { vi: "Lưu thay đổi", en: "Save changes" },
 		variantDetailCancel: { vi: "Huỷ", en: "Cancel" },
-		variantDetailNameRequired: { vi: "Tên hiển thị không được để trống", en: "Display name is required" },
+		variantDetailNameRequired: { vi: "Trường này là bắt buộc", en: "This field is required" },
 		variantDetailPriceLabel: { vi: "Giá", en: "Price" },
+		variantDetailPriceInvalid: { vi: "Giá phải là số >= 0", en: "Price must be a number >= 0" },
+		// B60: modal variant đầy đủ trong PO form (labels giống variants page).
+		vfProduct: { vi: "Sản phẩm", en: "Product" },
+		vfProductPlaceholder: { vi: "Chọn sản phẩm", en: "Select a product" },
+		vfSku: { vi: "Mã SKU", en: "SKU" },
+		vfSkuPlaceholder: { vi: "Nhập SKU", en: "Enter SKU" },
+		vfBarcode: { vi: "Mã vạch", en: "Barcode" },
+		vfBarcodePlaceholder: { vi: "Nhập mã vạch (tuỳ chọn)", en: "Enter barcode (optional)" },
+		vfDisplayName: { vi: "Tên hiển thị", en: "Display Name" },
+		vfNamePlaceholder: { vi: "Nhập tên hiển thị", en: "Enter display name" },
+		vfPrice: { vi: "Giá bán", en: "Price" },
+		vfCost: { vi: "Giá vốn", en: "Cost Price" },
+		vfWeight: { vi: "Trọng lượng (g)", en: "Weight (g)" },
+		vfImage: { vi: "URL ảnh", en: "Image URL" },
+		vfAttributes: { vi: "Thuộc tính", en: "Attributes" },
+		vfAttrName: { vi: "Tên thuộc tính (vd: Size)", en: "Attribute (e.g., Size)" },
+		vfAttrValue: { vi: "Giá trị (vd: M)", en: "Value (e.g., M)" },
+		vfAttrAdd: { vi: "Thêm thuộc tính", en: "Add Attribute" },
+		vfAttrRemove: { vi: "Xoá thuộc tính", en: "Remove attribute" },
+		vfAdvanced: { vi: "Nâng cao", en: "Advanced" },
+		vfTrackLot: { vi: "Theo dõi lô", en: "Track Lots" },
+		vfTrackExpiry: { vi: "Theo dõi hạn dùng", en: "Track Expiry" },
+		vfTrackSerial: { vi: "Theo dõi serial/IMEI", en: "Track Serial/IMEI" },
+		vfLowStock: { vi: "Ngưỡng tồn kho thấp", en: "Low Stock Threshold" },
+		vfStatus: { vi: "Trạng thái", en: "Status" },
+		vfUnits: { vi: "Đơn vị quy đổi", en: "Unit conversions" },
+		vfAddUnit: { vi: "Thêm đơn vị", en: "Add unit" },
+		vfUnitName: { vi: "Tên đơn vị (vd: Lốc)", en: "Unit name (e.g. Pack)" },
+		vfUnitPrice: { vi: "Giá bán", en: "Price" },
+		vfUnitsNote: { vi: "Dòng đầu là đơn vị gốc (hệ số 1, khoá cố định). Hệ số = số đơn vị gốc trong 1 đơn vị này (vd: Lốc = 6).", en: "First row is the base unit (factor 1, locked). Factor = base units per this unit (e.g. Pack = 6)." },
 			share: { vi: 'Chia sẻ', en: 'Share' },
 			shareDownload: { vi: 'Tải ảnh về', en: 'Download image' },
 			shareClose: { vi: 'Đóng', en: 'Close' },
@@ -1729,21 +1760,43 @@
 	let quickCreateDisplay = $state(false);
 	// B49 (chain B): options product cho quick-create variant.
 	const quickCreateProductOptions = $derived(quickCreateProducts.map((p) => ({ value: p._id, label: p.name ?? p._id })));
-	// B49 (chain B): variant đang xem detail (read-only).
-	const variantDetail = $derived(variantOptions.find((v) => v._id === variantDetailId) ?? null);
 	// B49 (chain B): variant quick-create cần danh sách product — load khi mở modal.
 	$effect(() => {
 		if (quickCreateKind === 'variant') void loadQuickCreateProducts();
 	});
 	// ── B49 (chain B): variant detail read-only ──
 	let variantDetailDisplay = $state(false);
-	// B52 (m25115): edit variant từ detail modal — displayName + price (endpoint /api/admin/variants/update).
-	let variantDetailEditing = $state(false);
-	let variantDetailDisplayName = $state("");
-	let variantDetailPrice = $state("");
+	// B60 (m33146): modal variant ĐẦY ĐỦ trong PO form (clone variants page) thay mini
+	// modal 2 trường — form update như trang variants (sku/barcode/price/units/...).
+	let poVariantTarget = $state<Record<string, unknown> | null>(null);
+	let poVariantForm = $state({
+		productId: '',
+		sku: '',
+		barcode: '',
+		attributes: {} as Record<string, string>,
+		displayName: '',
+		price: '',
+		costPrice: '',
+		weight: '',
+		trackLot: false,
+		trackExpiry: false,
+		trackSerial: false,
+		units: [] as Array<{ name: string; factor: string; price: string }>,
+		lowStockThreshold: '',
+		imageUrl: '',
+		status: 'active'
+	});
+	let poVariantErrors = $state<Record<string, string>>({});
 	let variantDetailBusy = $state(false);
 	let variantDetailError = $state<string | undefined>(undefined);
 	let variantDetailId = $state<string | null>(null);
+	// B60: trạng thái của variant dùng chung 4 status variants page.
+	const poVariantStatusOptions = [
+		{ value: 'active', label: 'Active' },
+		{ value: 'inactive', label: 'Inactive' },
+		{ value: 'draft', label: 'Draft' },
+		{ value: 'discontinued', label: 'Discontinued' }
+	];
 
 	// ── Modal cập nhật trạng thái PO ──
 	let statusModalDisplay = $state(false);
@@ -3265,41 +3318,129 @@
 
 	// ── B49 (chain B): tap giá trị đã chọn → detail (supplier edit / variant read-only) ──
 	// B52 (m25115): edit variant từ modal detail (displayName + price).
-	function openVariantDetailEditor() {
-		if (!variantDetail) return;
-		variantDetailDisplayName = variantDetail.displayName ?? "";
-		variantDetailPrice = variantDetail.price != null ? String(variantDetail.price) : "";
-		variantDetailError = undefined;
-		variantDetailEditing = true;
-	}
-
-	async function saveVariantDetail() {
-		if (!variantDetail || variantDetailBusy) return;
-		const documentKey = variantDetail._id;
-		const displayName = variantDetailDisplayName.trim();
-		const priceRaw = variantDetailPrice.trim();
-		if (!displayName) {
-			variantDetailError = pageContents.poModal.variantDetailNameRequired[lang];
-			return;
-		}
+	// B60 (m33146): mở modal variant đầy đủ — fetch chi tiết (list không trả đủ fields)
+	// rồi fill form update như trang variants.
+	async function openVariantFullEditor() {
+		if (!variantDetailId || !encryptionKeys || variantDetailBusy) return;
 		variantDetailBusy = true;
 		variantDetailError = undefined;
 		try {
 			const response = await encryption.fetchSecure(
+				"/api/admin/variants/detail",
+				{ method: "POST", body: { documentKey: variantDetailId } },
+				encryptionKeys
+			);
+			if (response.ok) {
+				const detail = (response.data ?? null) as Record<string, unknown> | null;
+				poVariantTarget = detail;
+				poVariantForm = {
+					productId: String(detail?.productId ?? ""),
+					sku: String(detail?.sku ?? ""),
+					barcode: String(detail?.barcode ?? ""),
+					attributes: ((detail?.attributes ?? {}) as Record<string, string>),
+					displayName: String(detail?.displayName ?? ''),
+					price: detail?.price != null ? String(detail.price) : '',
+					costPrice: detail?.costPrice != null ? String(detail.costPrice) : '',
+					weight: detail?.weight != null ? String(detail.weight) : '',
+					trackLot: Boolean(detail?.trackLot),
+					trackExpiry: Boolean(detail?.trackExpiry),
+					trackSerial: Boolean(detail?.trackSerial),
+					units: ((detail?.units ?? []) as Array<{ name: string; factor: number; price?: number | null }>).map((u) => ({
+						name: u.name,
+						factor: String(u.factor),
+						price: u.price != null ? String(u.price) : ''
+					})),
+					lowStockThreshold: detail?.lowStockThreshold != null ? String(detail.lowStockThreshold) : '',
+					imageUrl: String(detail?.imageUrl ?? ''),
+					status: String(detail?.status ?? 'active')
+				};
+				poVariantErrors = {};
+			} else {
+				variantDetailError = resolveServerMessage(response.message, lang, pageContents.toasts.poVariantUpdateFailed);
+			}
+		} catch (err) {
+			variantDetailError = resolveServerMessage(undefined, lang, pageContents.toasts.poVariantUpdateFailed);
+			if (import.meta.env.DEV) console.error("[admin/suppliers] variant detail failed:", err);
+		} finally {
+			variantDetailBusy = false;
+		}
+	}
+
+	// B60: thêm dòng thuộc tính trống (pattern variants addAttribute).
+	function poVariantAddAttribute() {
+		const nextIndex = Object.keys(poVariantForm.attributes).length + 1;
+		poVariantForm.attributes = { ...poVariantForm.attributes, [`attr${nextIndex}`]: '' };
+	}
+
+	// B60: set giá trị thuộc tính (helper — expression inline trong markup gây js_parse_error).
+	function poVariantSetAttr(name: string, v: string) {
+		poVariantForm.attributes = { ...poVariantForm.attributes, [name]: v };
+	}
+
+	// B60: đổi TÊN thuộc tính (giữ giá trị; xoá key cũ).
+	function poVariantRenameAttr(name: string, v: string) {
+		if (v === name) return;
+		const newAttrs = { ...poVariantForm.attributes };
+		const value = newAttrs[name];
+		delete newAttrs[name];
+		if (v) newAttrs[v] = value;
+		poVariantForm.attributes = newAttrs;
+	}
+
+	// B60: validate form variant (productId/sku/displayName required + price >= 0).
+	function poVariantValidate(): boolean {
+		poVariantErrors = {};
+		if (!poVariantForm.productId) poVariantErrors.productId = pageContents.poModal.variantDetailNameRequired[lang];
+		if (!poVariantForm.sku.trim()) poVariantErrors.sku = pageContents.poModal.variantDetailNameRequired[lang];
+		if (!poVariantForm.displayName.trim()) poVariantErrors.displayName = pageContents.poModal.variantDetailNameRequired[lang];
+		const price = Number(poVariantForm.price);
+		if (poVariantForm.price !== '' && (Number.isNaN(price) || price < 0)) poVariantErrors.price = pageContents.poModal.variantDetailPriceInvalid[lang];
+		return Object.keys(poVariantErrors).length === 0;
+	}
+
+	function poVariantParseNumber(value: string): number | undefined {
+		if (value === '') return undefined;
+		const n = Number(value);
+		return Number.isNaN(n) ? undefined : n;
+	}
+
+	async function submitVariantFullForm() {
+		if (!encryptionKeys || !poVariantTarget || variantDetailBusy) return;
+		if (!poVariantValidate()) return;
+		variantDetailBusy = true;
+		variantDetailError = undefined;
+		try {
+			const payload = {
+				productId: poVariantForm.productId,
+				sku: poVariantForm.sku,
+				barcode: poVariantForm.barcode,
+				attributes: poVariantForm.attributes,
+				displayName: poVariantForm.displayName,
+				price: poVariantParseNumber(poVariantForm.price) ?? 0,
+				costPrice: poVariantParseNumber(poVariantForm.costPrice) ?? 0,
+				weight: poVariantParseNumber(poVariantForm.weight) ?? 0,
+				trackLot: poVariantForm.trackLot,
+				trackExpiry: poVariantForm.trackExpiry,
+				trackSerial: poVariantForm.trackSerial,
+				units: poVariantForm.units
+					.filter((u) => u.name.trim() && Number(u.factor) >= 1)
+					.map((u) => ({
+						name: u.name.trim(),
+						factor: Math.max(1, Math.floor(Number(u.factor) || 1)),
+						price: u.price !== '' ? Number(u.price) : null
+					})),
+				lowStockThreshold: poVariantParseNumber(poVariantForm.lowStockThreshold) ?? 0,
+				imageUrl: poVariantForm.imageUrl,
+				status: poVariantForm.status
+			};
+			const response = await encryption.fetchSecure(
 				"/api/admin/variants/update",
-				{
-					method: "POST",
-					body: {
-						documentKey,
-						displayName,
-						...(priceRaw !== "" ? { price: Number(priceRaw) } : {})
-					}
-				},
+				{ method: "POST", body: { documentKey: String(poVariantTarget._id), ...payload } },
 				encryptionKeys
 			);
 			if (response.ok) {
 				showToast(pageContents.toasts.poVariantUpdated[lang], "success");
-				variantDetailEditing = false;
+				variantDetailDisplay = false;
 				await loadVariantOptions();
 			} else {
 				variantDetailError = resolveServerMessage(response.message, lang, pageContents.toasts.poVariantUpdateFailed);
@@ -3316,9 +3457,14 @@
 			const row = suppliers.find((s) => s._id === value);
 			if (row) openSupplierEditModal(row as unknown as Record<string, unknown>);
 		} else {
-			if (!variantOptions.some((v) => v._id === value)) return;
+			// B60: mở draft/edit PO — variantOptions load async sau (loadVariantOptions)
+			// ⇒ variant của draft chưa chắc có trong options. KHÔNG chặn user:
+			// không tìm thấy VÀ options đã load → return (chọn lại qua panel);
+			// options CHƯA load (rỗng) → vẫn mở (detail fetch theo id ở M2).
+			if (variantOptions.length > 0 && !variantOptions.some((v) => v._id === value)) return;
 			variantDetailId = value;
 			variantDetailDisplay = true;
+			void openVariantFullEditor(); // B60: fetch chi tiết + fill form đầy đủ
 		}
 	}
 
@@ -6137,7 +6283,7 @@
 
 <!-- ── B49 (chain B): Variant detail read-only ── -->
 {#if variantDetailDisplay}
-	<Modal bind:display={variantDetailDisplay} size="sm" isDimissable class="supplier-modal-root">
+	<Modal bind:display={variantDetailDisplay} size="lg" isDimissable class="supplier-modal-root">
 		<Modal.Container>
 			<Modal.Container.Header actionButtons={{ close: { display: !isMobile } }}>
 				<div class="supplier-modal-title" bind:this={vdCrumbNavEl}>
@@ -6197,42 +6343,135 @@
 				</div>
 			</Modal.Container.Header>
 			<Modal.Container.Body>
-				{#if variantDetail}
-					{#if variantDetailEditing}
-						<!-- B52 (m25115): update variant từ detail modal -->
-						<div class="po-review">
-							<div class="po-review-row"><span>{pageContents.poModal.quickCreateSku[lang]}</span><strong>{variantDetail.sku ?? '—'}</strong></div>
-							<div class="form-field" data-field="variant-detail-name">
-								<span class="form-label">{pageContents.poModal.quickCreateDisplayName[lang]}</span>
-								<Input bind:value={variantDetailDisplayName} disabled={variantDetailBusy} maxLength={200} />
+				{#if variantDetailBusy && !poVariantTarget}
+					<div class="po-review"><p class="form-hint">{pageContents.states.loading[lang]}</p></div>
+				{:else}
+				<!-- B60: form đầy đủ clone variants page (product/sku/barcode/name/price/cost/weight/ảnh/attrs/advanced/units) -->
+				<TextField name="po-variant-product" required>
+					<Label>{pageContents.poModal.vfProduct[lang]}</Label>
+					<Select
+						class="modal-filter-select"
+						bind:value={poVariantForm.productId}
+						options={quickCreateProductOptions}
+						searchable
+						clearable
+						placeholder={pageContents.poModal.vfProductPlaceholder[lang]}
+						fullscreen={isMobile}
+						disabled={variantDetailBusy}
+					/>
+					{#if poVariantErrors.productId}<span class="field-error" role="alert">{poVariantErrors.productId}</span>{/if}
+				</TextField>
+				<div class="po-variant-grid">
+					<TextField name="po-variant-sku" required>
+						<Label>{pageContents.poModal.vfSku[lang]}</Label>
+						<Input bind:value={poVariantForm.sku} placeholder={pageContents.poModal.vfSkuPlaceholder[lang]} disabled={variantDetailBusy} />
+						{#if poVariantErrors.sku}<span class="field-error" role="alert">{poVariantErrors.sku}</span>{/if}
+					</TextField>
+					<TextField name="po-variant-barcode">
+						<Label>{pageContents.poModal.vfBarcode[lang]}</Label>
+						<Input bind:value={poVariantForm.barcode} placeholder={pageContents.poModal.vfBarcodePlaceholder[lang]} disabled={variantDetailBusy} />
+					</TextField>
+				</div>
+				<TextField name="po-variant-name" required>
+					<Label>{pageContents.poModal.vfDisplayName[lang]}</Label>
+					<Input bind:value={poVariantForm.displayName} placeholder={pageContents.poModal.vfNamePlaceholder[lang]} disabled={variantDetailBusy} maxLength={200} />
+					{#if poVariantErrors.displayName}<span class="field-error" role="alert">{poVariantErrors.displayName}</span>{/if}
+				</TextField>
+				<div class="po-variant-grid">
+					<TextField name="po-variant-price" required>
+						<Label>{pageContents.poModal.vfPrice[lang]}</Label>
+						<Input type="number" bind:value={poVariantForm.price} disabled={variantDetailBusy} />
+						{#if poVariantErrors.price}<span class="field-error" role="alert">{poVariantErrors.price}</span>{/if}
+					</TextField>
+					<TextField name="po-variant-cost">
+						<Label>{pageContents.poModal.vfCost[lang]}</Label>
+						<Input type="number" bind:value={poVariantForm.costPrice} disabled={variantDetailBusy} />
+					</TextField>
+				</div>
+				<div class="po-variant-grid">
+					<TextField name="po-variant-weight">
+						<Label>{pageContents.poModal.vfWeight[lang]}</Label>
+						<Input type="number" bind:value={poVariantForm.weight} disabled={variantDetailBusy} />
+					</TextField>
+					<div>
+						<ImageUpload bind:value={poVariantForm.imageUrl} label={pageContents.poModal.vfImage[lang]} />
+					</div>
+				</div>
+				<fieldset class="po-variant-fieldset">
+					<legend class="po-variant-legend">{pageContents.poModal.vfAttributes[lang]}</legend>
+					<div class="po-variant-attr-rows">
+						{#each Object.entries(poVariantForm.attributes) as [attrName, attrValue], i (attrName)}
+							<div class="po-variant-row">
+								<Input
+									placeholder={pageContents.poModal.vfAttrName[lang]}
+									value={attrName}
+									events={[{ events: { input(e) { poVariantRenameAttr(attrName, ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? ''); } } }]}
+								/>
+								<Input
+									placeholder={pageContents.poModal.vfAttrValue[lang]}
+									value={attrValue}
+									events={[{ events: { input(e) { poVariantSetAttr(attrName, ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? ''); } } }]}
+								/>
+								<Button variant="ghost" size="sm" color="error" onClick={() => { const newAttrs = { ...poVariantForm.attributes }; delete newAttrs[attrName]; poVariantForm.attributes = newAttrs; }} aria-label={pageContents.poModal.vfAttrRemove[lang]}>✕</Button>
 							</div>
-							<div class="form-field" data-field="variant-detail-price">
-								<span class="form-label">{pageContents.poModal.variantDetailPriceLabel[lang]}</span>
-								<Input type="number" bind:value={variantDetailPrice} disabled={variantDetailBusy} />
+						{/each}
+						<Button variant="outline" size="sm" onClick={poVariantAddAttribute}>{pageContents.poModal.vfAttrAdd[lang]}</Button>
+					</div>
+				</fieldset>
+				<fieldset class="po-variant-fieldset">
+					<legend class="po-variant-legend">{pageContents.poModal.vfAdvanced[lang]}</legend>
+					<div class="po-variant-grid">
+						<div class="po-variant-check">
+							<Checkbox bind:checked={poVariantForm.trackLot} disabled={variantDetailBusy}>{pageContents.poModal.vfTrackLot[lang]}</Checkbox>
+						</div>
+						<div class="po-variant-check">
+							<Checkbox bind:checked={poVariantForm.trackExpiry} disabled={variantDetailBusy}>{pageContents.poModal.vfTrackExpiry[lang]}</Checkbox>
+						</div>
+						<div class="po-variant-check">
+							<Checkbox bind:checked={poVariantForm.trackSerial} disabled={variantDetailBusy}>{pageContents.poModal.vfTrackSerial[lang]}</Checkbox>
+						</div>
+						<TextField name="po-variant-low-stock">
+							<Label>{pageContents.poModal.vfLowStock[lang]}</Label>
+							<Input type="number" bind:value={poVariantForm.lowStockThreshold} disabled={variantDetailBusy} />
+						</TextField>
+						<TextField name="po-variant-status">
+							<Label>{pageContents.poModal.vfStatus[lang]}</Label>
+							<Select bind:value={poVariantForm.status} options={poVariantStatusOptions} clearable={false} disabled={variantDetailBusy} />
+						</TextField>
+					</div>
+					<div class="po-variant-units">
+						<div class="po-variant-units-head">
+							<span class="po-variant-legend">{pageContents.poModal.vfUnits[lang]}</span>
+							<Button variant="outline" size="sm" onClick={() => { poVariantForm.units = [...poVariantForm.units, { name: '', factor: '1', price: '' }]; }} disabled={variantDetailBusy}>{pageContents.poModal.vfAddUnit[lang]}</Button>
+						</div>
+						{#if poVariantForm.units.length > 0}
+							<div class="po-variant-units-rows">
+								{#each poVariantForm.units as unit, i (i)}
+									<div class="po-variant-units-row">
+										<Input bind:value={unit.name} placeholder={pageContents.poModal.vfUnitName[lang]} disabled={variantDetailBusy} />
+										<Input class="po-unit-factor" type="number" bind:value={unit.factor} disabled={variantDetailBusy || i === 0} />
+										<Input class="po-unit-price" type="number" bind:value={unit.price} placeholder={pageContents.poModal.vfUnitPrice[lang]} disabled={variantDetailBusy} />
+										{#if i > 0}
+											<Button variant="ghost" color="error" size="sm" onClick={() => { poVariantForm.units = poVariantForm.units.filter((_, idx) => idx !== i); }} disabled={variantDetailBusy}>{pageContents.poModal.variantDetailCancel[lang]}</Button>
+										{/if}
+									</div>
+								{/each}
+								<p class="po-variant-units-note">{pageContents.poModal.vfUnitsNote[lang]}</p>
 							</div>
-							{#if variantDetailError}<p class="form-hint form-hint--error">{variantDetailError}</p>{/if}
-						</div>
-					{:else}
-						<div class="po-review">
-							<div class="po-review-row"><span>{pageContents.poModal.quickCreateSku[lang]}</span><strong>{variantDetail.sku ?? '—'}</strong></div>
-							<div class="po-review-row"><span>{pageContents.poModal.quickCreateDisplayName[lang]}</span><strong>{variantDetail.displayName ?? '—'}</strong></div>
-						</div>
-					{/if}
+						{/if}
+					</div>
+				</fieldset>
+				{#if variantDetailError}<p class="form-hint form-hint--error">{variantDetailError}</p>{/if}
 				{/if}
 			</Modal.Container.Body>
 			<Modal.Container.Footer>
-				{#if variantDetailEditing}
-					<Button color="success" onClick={saveVariantDetail} loading={variantDetailBusy} disabled={variantDetailBusy} data-test="variant-detail-save">
-						{pageContents.poModal.variantDetailSave[lang]}
-					</Button>
-					<Button variant="ghost" onClick={() => { variantDetailEditing = false; }} disabled={variantDetailBusy}>
-						{pageContents.poModal.variantDetailCancel[lang]}
-					</Button>
-				{:else}
-					<Button variant="outline" onClick={openVariantDetailEditor} data-test="variant-detail-edit">
-						{pageContents.poModal.variantDetailEdit[lang]}
-					</Button>
-				{/if}
+				<span class="supplier-footer-spacer"></span>
+				<Button variant="outline" onClick={() => { variantDetailDisplay = false; }} disabled={variantDetailBusy}>
+					{pageContents.poModal.variantDetailCancel[lang]}
+				</Button>
+				<Button color="success" onClick={submitVariantFullForm} loading={variantDetailBusy} disabled={variantDetailBusy} data-test="variant-detail-save">
+					{pageContents.poModal.variantDetailSave[lang]}
+				</Button>
 			</Modal.Container.Footer>
 		</Modal.Container>
 	</Modal>
@@ -7394,6 +7633,214 @@
 			color: var(--foreground);
 			text-align: right;
 		}
+	}
+
+	/* B60: modal variant đầy đủ trong PO form (clone patterns variants page) */
+	.po-variant-grid {
+		display: grid;
+		gap: 1rem;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+
+		@media (max-width: 640px) {
+			grid-template-columns: 1fr;
+		}
+	}
+
+	.po-variant-fieldset {
+		border: 1px solid var(--default-300);
+		border-radius: 0.75rem;
+		padding: 0.75rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+
+	.po-variant-legend {
+		display: block;
+		font-size: 0.875rem;
+		font-weight: 500;
+		color: var(--foreground);
+		margin-bottom: 0.5rem;
+	}
+
+	.po-variant-attr-rows {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		align-items: flex-start;
+	}
+
+	.po-variant-row {
+		display: flex;
+		gap: 0.5rem;
+		width: 100%;
+		align-items: center;
+	}
+
+	.po-variant-row :global(.input-root) {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.po-variant-check {
+		display: flex;
+		align-items: center;
+		padding-top: 1.75rem;
+	}
+
+	.po-variant-units {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		margin-top: 0.5rem;
+	}
+
+	.po-variant-units-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+	}
+
+	.po-variant-units-rows {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
+
+	.po-variant-units-row {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+
+	.po-variant-units-row :global(.input-root) {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.po-variant-units-row :global(.input-root.po-unit-factor) {
+		flex: 0 0 5.5rem !important;
+	}
+
+	.po-variant-units-row :global(.input-root.po-unit-price) {
+		flex: 0 0 8rem !important;
+	}
+
+	.po-variant-units-note {
+		font-size: 0.72rem;
+		color: var(--muted-foreground, #6b7280);
+		margin: 0;
+	}
+
+	.field-error {
+		display: block;
+		font-size: 0.75rem;
+		color: var(--danger, #ef4444);
+		margin-top: 0.25rem;
+	}
+
+	/* B60: modal variant đầy đủ trong PO form (clone patterns variants page) */
+	.po-variant-grid {
+		display: grid;
+		gap: 1rem;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+
+		@media (max-width: 640px) {
+			grid-template-columns: 1fr;
+		}
+	}
+
+	.po-variant-fieldset {
+		border: 1px solid var(--default-300);
+		border-radius: 0.75rem;
+		padding: 0.75rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+
+	.po-variant-legend {
+		display: block;
+		font-size: 0.875rem;
+		font-weight: 500;
+		color: var(--foreground);
+		margin-bottom: 0.5rem;
+	}
+
+	.po-variant-attr-rows {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		align-items: flex-start;
+	}
+
+	.po-variant-row {
+		display: flex;
+		gap: 0.5rem;
+		width: 100%;
+		align-items: center;
+	}
+
+	.po-variant-row :global(.input-root) {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.po-variant-check {
+		display: flex;
+		align-items: center;
+		padding-top: 1.75rem;
+	}
+
+	.po-variant-units {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		margin-top: 0.5rem;
+	}
+
+	.po-variant-units-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+	}
+
+	.po-variant-units-rows {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
+
+	.po-variant-units-row {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+
+	.po-variant-units-row :global(.input-root) {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.po-variant-units-row :global(.input-root.po-unit-factor) {
+		flex: 0 0 5.5rem !important;
+	}
+
+	.po-variant-units-row :global(.input-root.po-unit-price) {
+		flex: 0 0 8rem !important;
+	}
+
+	.po-variant-units-note {
+		font-size: 0.72rem;
+		color: var(--muted-foreground, #6b7280);
+		margin: 0;
+	}
+
+	.field-error {
+		display: block;
+		font-size: 0.75rem;
+		color: var(--danger, #ef4444);
+		margin-top: 0.25rem;
 	}
 
 	.po-review-items {

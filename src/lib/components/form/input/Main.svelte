@@ -2003,6 +2003,16 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 					if (target !== ref) {
 						e.preventDefault();
 					}
+					// B60: number/currency trên mobile — LUÔN chặn native focus (thiết kế
+					// comment currency autoFormat: "readonly input, preventDefault mousedown").
+					// Tap trúng input mà không chặn → keyboard hệ thống mở đè kb ảo +
+					// focusout race tắt kb ảo ngay.
+					if (
+						(configs.type === 'number' || configs.type === 'currency') &&
+						client.browser?.isMobile
+					) {
+						e.preventDefault();
+					}
 
 					if (e.detail == 1) {
 						if (

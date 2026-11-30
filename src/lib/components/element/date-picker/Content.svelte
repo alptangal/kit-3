@@ -63,6 +63,31 @@
 
 	let gridEl = $state<HTMLDivElement | undefined>(undefined);
 
+// B60: panel absolute left:0 (không flip) — PO form mobile field expires ở cột
+// phải → panel tràn mép phải viewport gây scroll ngang. Đo sau khi mở và dịch
+// style.left về trong (clamp 2 biên; viewport nhỏ hơn panel → left 8px).
+let panelEl = $state<HTMLDivElement | undefined>(undefined);
+let panelShift = $state<number | null>(null);
+
+// Clamp 1 frame sau khi open/displayMonth đổi (panel render xong mới đo được).
+$effect(() => {
+	if (!browser || !open) { panelShift = null; return; }
+	// đọc displayMonth để re-run khi panel đổi tháng (kích thước không đổi nhưng
+	// giữ sync đơn giản):
+	void displayMonth;
+	const id = setTimeout(() => {
+		const panel = panelEl;
+		if (!panel) return;
+		const rect = panel.getBoundingClientRect();
+		const vw = window.visualViewport?.width ?? window.innerWidth;
+		let shift = 0;
+		if (rect.right > vw - 8) shift = vw - 8 - rect.right;
+		if (rect.left + shift < 8) shift = 8 - rect.left;
+		panelShift = Math.round(shift);
+	}, 16);
+	return () => clearTimeout(id);
+});
+
 	const panelLabel = $derived(ariaLabel ?? ctx?.ariaLabel ?? 'Chọn ngày');
 
 	const styleDerived = $derived.by(() => {
@@ -154,6 +179,8 @@
 		role="dialog"
 		aria-label={panelLabel}
 		data-dp-panel
+		bind:this={panelEl}
+		style={panelShift === null ? undefined : `left: ${panelShift}px;`}
 	>
 		<div class="date-picker-header" role="presentation">
 			<button
