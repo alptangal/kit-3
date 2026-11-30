@@ -1016,7 +1016,7 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 								async load(_, data) {
 									if (data?.node instanceof HTMLInputElement && client.browser?.isMobile) {
 										if (!value) {
-											data.node.style.width = `0px`;
+											data.node.style.width = `100%`;
 										} else {
 											const w = measureTextWidth(value, data.node);
 											const baseSize = getComputedStyle(document.body).fontSize;
@@ -1210,7 +1210,7 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 								async load(_, data) {
 									if (data?.node instanceof HTMLInputElement && client.browser?.isMobile) {
 										if (!value) {
-											data.node.style.width = `0px`;
+											data.node.style.width = `100%`;
 										} else {
 											const w = measureTextWidth(value, data.node);
 											const baseSize = getComputedStyle(document.body).fontSize;

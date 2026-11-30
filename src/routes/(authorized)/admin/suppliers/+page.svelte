@@ -7480,6 +7480,14 @@
 	.po-item-num {
 		width: auto;
 	}
+	/* B59: đồng bộ chiều cao PO item — Input/InputDatetime 2.25rem khớp Select size-sm */
+	.po-item :global(.input-root) {
+		min-height: 2.25rem;
+		height: 2.25rem;
+	}
+	.po-item :global(.input-datetime-root) {
+		--box-size: 2.25rem;
+	}
 
 	.po-total {
 		margin: 0.25rem 0 0;

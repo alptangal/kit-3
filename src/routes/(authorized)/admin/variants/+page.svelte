@@ -114,7 +114,7 @@
 		updated: { vi: 'Cập nhật', en: 'Updated' },
 		totalCount: { vi: '{n} biến thể', en: '{n} variants' },
 		// ── B54 ──
-		rowsPerPage: { vi: 'Dòng/trang', en: 'Rows per page' },
+		rowsPerPage: { vi: 'Số dòng:', en: 'Rows:' },
 		crumbMore: { vi: 'Xem đường dẫn', en: 'Show path' },
 		settings: {
 			title: { vi: 'Tuỳ chọn hiển thị', en: 'Display Settings' },
@@ -150,6 +150,14 @@
 			createBtn: { vi: 'Tạo', en: 'Create' },
 			cancel: { vi: 'Huỷ', en: 'Cancel' },
 			created: { vi: 'Đã tạo sản phẩm — chọn lại trong danh sách', en: 'Product created — pick it from the list' }
+		},
+		// B59 mục 3: mini modal edit product từ Select có giá trị
+		entityEdit: {
+			title: { vi: 'Chỉnh sửa nhanh', en: 'Quick edit' },
+			save: { vi: 'Lưu', en: 'Save' },
+			nameLabel: { vi: 'Tên sản phẩm', en: 'Product name' },
+			failed: { vi: 'Lưu thất bại. Vui lòng thử lại.', en: 'Failed to save. Please try again.' },
+			updated: { vi: 'Đã lưu thay đổi', en: 'Changes saved' }
 		},
 		// ── B55: more-menu footer + stats modal ──
 		more: {
@@ -278,6 +286,13 @@
 	let quickCreateName = $state('');
 	let quickCreateBusy = $state(false);
 	let quickCreatePendingValue = $state('');
+	// B59 mục 3: mini modal edit product từ Select productId
+	let entityEditDisplay = $state(false);
+	let entityEditBusy = $state(false);
+	let entityEditName = $state('');
+	let entityEditStatus = $state('active');
+	let entityEditError = $state<string | undefined>(undefined);
+	let entityEditTarget = $state('');
 	// B56: breadcrumb modal Phân tích.
 	let anaCrumbNavEl = $state<HTMLElement | undefined>(undefined);
 	let anaCrumbOverflow = $state(0);
@@ -962,6 +977,61 @@
 			showToast(pageContents.states.networkError[lang], 'error');
 		} finally {
 			quickCreateBusy = false;
+		}
+	};
+
+	// ── B59 mục 3: tap Select product đã có giá trị → mini modal edit product ──
+	const openEntityEdit = async () => {
+		const documentKey = formData.productId;
+		if (!documentKey || !encryptionKeys || entityEditBusy) return;
+		try {
+			const res = await encryption.fetchSecure('/api/admin/products/detail', {
+				method: 'POST',
+				body: { documentKey }
+			});
+			if (!res.ok) {
+				showToast(resolveServerMessage(res.message, lang, pageContents.entityEdit.failed) || pageContents.entityEdit.failed[lang], 'error');
+				return;
+			}
+			const row = (res.data ?? {}) as { name?: string; status?: string };
+			entityEditName = row.name ?? '';
+			entityEditStatus = row.status ?? 'active';
+			entityEditTarget = documentKey;
+			entityEditError = undefined;
+			entityEditDisplay = true;
+		} catch {
+			showToast(pageContents.states.networkError?.[lang] ?? pageContents.entityEdit.failed[lang], 'error');
+		}
+	};
+	const closeEntityEdit = () => {
+		entityEditDisplay = false;
+		entityEditName = '';
+		entityEditStatus = 'active';
+		entityEditTarget = '';
+		entityEditError = undefined;
+	};
+	const submitEntityEdit = async () => {
+		if (entityEditBusy || !encryptionKeys || !entityEditTarget) return;
+		const name = entityEditName.trim();
+		if (!name) return;
+		entityEditBusy = true;
+		try {
+			const res = await encryption.fetchSecure('/api/admin/products/update', {
+				method: 'POST',
+				body: { documentKey: entityEditTarget, name, status: entityEditStatus }
+			});
+			if (!res.ok) {
+				entityEditError = resolveServerMessage(res.message, lang, pageContents.entityEdit.failed);
+				return;
+			}
+			showToast(pageContents.entityEdit.updated[lang]);
+			// fetchProducts cập nhật products → productNameById → seed label Select.
+			void fetchProducts();
+			closeEntityEdit();
+		} catch {
+			entityEditError = pageContents.entityEdit.failed[lang];
+		} finally {
+			entityEditBusy = false;
 		}
 	};
 
@@ -1736,7 +1806,7 @@
 				totalPages={totalPages}
 				loading={loading}
 				variant="compact"
-				prevLabel={{ vi: 'Trước', en: 'Previous' }}
+				prevLabel={{ vi: 'Trước', en: 'Prev' }}
 				nextLabel={{ vi: 'Sau', en: 'Next' }}
 				aria-label={pageContents.title[lang]}
 			/>
@@ -1853,6 +1923,7 @@
 						createOptionLabel={pageContents.createNew[lang].replace('{value}', formProductKeyword)}
 						onSearch={(query: string) => (formProductKeyword = query)}
 						onOptionCreate={(value: string) => openQuickCreate(value)}
+						onTriggerDetail={() => void openEntityEdit()}
 					/>
 					{#if formErrors.productId}
 						<span class="field-error" role="alert">{formErrors.productId}</span>
@@ -2337,6 +2408,64 @@
 		</Modal>
 	{/if}
 
+
+	<!-- ── B59 mục 3: mini modal edit product từ Select ── -->
+	{#if entityEditDisplay}
+		<Modal
+			bind:display={entityEditDisplay}
+			size="sm"
+			class="supplier-modal-root"
+			onCloseAttempt={() => {
+				if (!entityEditBusy) closeEntityEdit();
+			}}
+		>
+			<ModalContainer>
+				<ModalHeader actionButtons={{ close: { display: !isMobile } }}>
+					<div class="supplier-modal-title">
+						<span class="supplier-modal-title__label">{pageContents.title[lang]}</span>
+						<span class="supplier-modal-title__name" aria-hidden="true">›</span>
+						<span class="supplier-modal-title__name supplier-modal-title__name--active">
+							{pageContents.productLabel[lang]}
+						</span>
+					</div>
+				</ModalHeader>
+				<ModalBody class="modal-body">
+					{#if entityEditError}
+						<div class="form-error-banner" role="alert">{entityEditError}</div>
+					{/if}
+					<div class="setting-form">
+						<TextField name="entity-edit-name" required>
+							<Label>{pageContents.entityEdit.nameLabel[lang]}</Label>
+							<Input type="text" bind:value={entityEditName} disabled={entityEditBusy} />
+						</TextField>
+						<TextField name="entity-edit-status">
+							<Label>{pageContents.statusLabel[lang]}</Label>
+							<Select
+								bind:value={entityEditStatus}
+								options={variantStatusOptions}
+								clearable={false}
+								disabled={entityEditBusy}
+								name="entity-edit-status"
+							/>
+						</TextField>
+					</div>
+				</ModalBody>
+				<ModalFooter class="modal-footer">
+					<Button color="secondary" variant="ghost" disabled={entityEditBusy} onclick={closeEntityEdit}>
+						{pageContents.quickCreate.cancel[lang]}
+					</Button>
+					<Button
+						color="success"
+						loading={entityEditBusy}
+						disabled={entityEditBusy || !entityEditName.trim()}
+						onclick={() => void submitEntityEdit()}
+					>
+						{pageContents.entityEdit.save[lang]}
+					</Button>
+				</ModalFooter>
+			</ModalContainer>
+		</Modal>
+	{/if}
 	<!-- ── B54: AlertDialog xác nhận bulk delete ── -->
 	{#if bulkDeleteDisplay}
 		<AlertDialog bind:open={bulkDeleteDisplay} title={pageContents.bulk.title[lang]} description={pageContents.bulk.desc[lang]}>

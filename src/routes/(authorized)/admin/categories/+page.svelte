@@ -1554,12 +1554,12 @@
 				totalPages={totalPages}
 				loading={loading}
 				variant="compact"
-				prevLabel={{ vi: 'Trước', en: 'Previous' }}
+				prevLabel={{ vi: 'Trước', en: 'Prev' }}
 				nextLabel={{ vi: 'Sau', en: 'Next' }}
 				aria-label={pageContents.title[lang]}
 			/>
 			<label class="page-size">
-				<span class="page-size-label">{lang === 'vi' ? 'Row/trang' : 'Rows per page'}</span>
+				<span class="page-size-label">{lang === 'vi' ? 'Số dòng:' : 'Rows:'}</span>
 				<select
 					class="admin-select"
 					value={pageSize}
@@ -1679,6 +1679,11 @@
 						allowCreate
 						createOptionLabel={pageContents.quickCreate.createNew[lang]}
 						onOptionCreate={(value) => openQuickCreate(value)}
+						onTriggerDetail={() => {
+							// B59 mục 3: tap parent đã chọn → mở form edit danh mục đó
+							const row = treeRows.find((r) => r.category._id === formData.parentId);
+							if (row) openEditModal(row.category);
+						}}
 					/>
 				</TextField>
 
