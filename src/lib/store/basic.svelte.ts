@@ -327,6 +327,19 @@ class User {
 
 		this.browser.visualInput.focus();
 
+		// B61: nếu keyboard hệ thống không mở sau khi focus (preventDefault mousedown
+		// chặn native focus từ tap — B60), visualViewport sẽ không bao giờ resize và
+		// promise treo mãi ⇒ fallback: dùng meta mặc định để kb ảo vẫn mount.
+		const fallback = setTimeout(() => {
+			if (result) return;
+			if (!client.browser) client.browser = {};
+			if (!client.browser.originalResolution)
+				client.browser.originalResolution = { width: window.innerWidth, height: window.innerHeight };
+			client.browser.visualKeyboard = { width: client.browser.originalResolution.width, height: 260 };
+			client.browser.visualInput?.blur();
+			result = true;
+		}, 900);
+
 		return new Promise<void>((resolve) => {
 			function tes() {
 				if (result) {

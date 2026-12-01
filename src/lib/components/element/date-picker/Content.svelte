@@ -68,24 +68,35 @@
 // style.left về trong (clamp 2 biên; viewport nhỏ hơn panel → left 8px).
 let panelEl = $state<HTMLDivElement | undefined>(undefined);
 let panelShift = $state<number | null>(null);
+let panelShiftY = $state<number | null>(null);
 
 // Clamp 1 frame sau khi open/displayMonth đổi (panel render xong mới đo được).
+// B61: viewport nhỏ (<= 640px) CENTER NGANG panel theo viewport (yêu cầu user
+// "đẩy modal lịch vào trung tâm viewport") thay vì chỉ kéo mép; desktop giữ clamp.
 $effect(() => {
-	if (!browser || !open) { panelShift = null; return; }
-	// đọc displayMonth để re-run khi panel đổi tháng (kích thước không đổi nhưng
-	// giữ sync đơn giản):
-	void displayMonth;
-	const id = setTimeout(() => {
-		const panel = panelEl;
-		if (!panel) return;
-		const rect = panel.getBoundingClientRect();
-		const vw = window.visualViewport?.width ?? window.innerWidth;
-		let shift = 0;
-		if (rect.right > vw - 8) shift = vw - 8 - rect.right;
-		if (rect.left + shift < 8) shift = 8 - rect.left;
-		panelShift = Math.round(shift);
-	}, 16);
-	return () => clearTimeout(id);
+		if (!browser || !open) { panelShift = null; panelShiftY = null; return; }
+		void displayMonth;
+		const id = setTimeout(() => {
+			const panel = panelEl;
+			if (!panel) return;
+			const rect = panel.getBoundingClientRect();
+			const vw = window.visualViewport?.width ?? window.innerWidth;
+			let shift = 0;
+			if (vw <= 640) {
+				// center ngang: để panel luôn giữa màn hình, không phụ thuộc vị trí field
+				shift = (vw - rect.width) / 2 - rect.left;
+			} else {
+				if (rect.right > vw - 8) shift = vw - 8 - rect.right;
+				if (rect.left + shift < 8) shift = 8 - rect.left;
+			}
+			let shiftY = 0;
+			const vh = window.visualViewport?.height ?? window.innerHeight;
+			if (rect.bottom > vh - 8) shiftY = vh - 8 - rect.bottom;
+			if (rect.top + shiftY < 8) shiftY = 8 - rect.top;
+			panelShift = Math.round(shift);
+			panelShiftY = Math.round(shiftY);
+		}, 16);
+		return () => clearTimeout(id);
 });
 
 	const panelLabel = $derived(ariaLabel ?? ctx?.ariaLabel ?? 'Chọn ngày');
@@ -180,7 +191,7 @@ $effect(() => {
 		aria-label={panelLabel}
 		data-dp-panel
 		bind:this={panelEl}
-		style={panelShift === null ? undefined : `left: ${panelShift}px;`}
+		style={(panelShift === null && panelShiftY === null) ? undefined : [panelShift !== null ? `left: ${panelShift}px;` : '', panelShiftY !== null ? `top: ${panelShiftY}px;` : ''].join(' ')}
 	>
 		<div class="date-picker-header" role="presentation">
 			<button
