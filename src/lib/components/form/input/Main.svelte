@@ -2025,6 +2025,9 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 							requestAnimationFrame(() => showVisualNumberKb());
 						} else {
 							if (configs.status.focus) {
+								if ((configs.type === 'number' || configs.type === 'currency') && client.browser?.isMobile) {
+									requestAnimationFrame(() => showVisualNumberKb());
+								}
 								if (target !== ref) {
 									const name = 'animation-bounce';
 									if (!configs.timeId) configs.timeId = new Map();

@@ -411,6 +411,9 @@
 		vfAttrValue: { vi: "Giá trị (vd: M)", en: "Value (e.g., M)" },
 		vfAttrAdd: { vi: "Thêm thuộc tính", en: "Add Attribute" },
 		vfAttrRemove: { vi: "Xoá thuộc tính", en: "Remove attribute" },
+		vfProductName: { vi: "Tên sản phẩm", en: "Product name" },
+		vfProductUpdated: { vi: "Cập nhật sản phẩm thành công", en: "Product updated successfully" },
+		vfProductUpdateFailed: { vi: "Cập nhật sản phẩm thất bại", en: "Failed to update product" },
 		vfAdvanced: { vi: "Nâng cao", en: "Advanced" },
 		vfTrackLot: { vi: "Theo dõi lô", en: "Track Lots" },
 		vfTrackExpiry: { vi: "Theo dõi hạn dùng", en: "Track Expiry" },
@@ -1455,6 +1458,8 @@
 		void statusModalDisplay;
 		void poReviewDisplay;
 		void variantDetailDisplay;
+		void poProductDetailDisplay;
+		void poProductDetailName;
 		void poShareDisplay;
 		void quickCreateDisplay;
 		void statusRow?.poCode;
@@ -1469,13 +1474,14 @@
 				[rvCrumbNavEl, () => rvCrumbOverflow, (v) => (rvCrumbOverflow = v)],
 				[qcCrumbNavEl, () => qcCrumbOverflow, (v) => (qcCrumbOverflow = v)],
 				[vdCrumbNavEl, () => vdCrumbOverflow, (v) => (vdCrumbOverflow = v)],
+				[pdCrumbNavEl, () => pdCrumbOverflow, (v) => (pdCrumbOverflow = v)],
 				[shCrumbNavEl, () => shCrumbOverflow, (v) => (shCrumbOverflow = v)],
 			];
 			for (const [nav, get, set] of jobs) void measureTitleCrumbs(nav, !isMobile, get, set);
 		};
 		const raf = requestAnimationFrame(measureAll);
 		const ro = new ResizeObserver(() => requestAnimationFrame(measureAll));
-		for (const nav of [poCrumbNavEl, stCrumbNavEl, rvCrumbNavEl, qcCrumbNavEl, vdCrumbNavEl, shCrumbNavEl]) {
+		for (const nav of [poCrumbNavEl, stCrumbNavEl, rvCrumbNavEl, qcCrumbNavEl, vdCrumbNavEl, pdCrumbNavEl, shCrumbNavEl]) {
 			if (nav) ro.observe(nav);
 		}
 		return () => {
@@ -1487,7 +1493,7 @@
 	// B51 (m24556): outside-click đóng popover breadcrumb modal PO (mousedown —
 	// nút form stopPropagation click, Batch 18 review P3).
 	$effect(() => {
-		if (!poCrumbMoreOpen && !stCrumbMoreOpen && !rvCrumbMoreOpen && !qcCrumbMoreOpen && !vdCrumbMoreOpen && !shCrumbMoreOpen) return;
+		if (!poCrumbMoreOpen && !stCrumbMoreOpen && !rvCrumbMoreOpen && !qcCrumbMoreOpen && !vdCrumbMoreOpen && !pdCrumbMoreOpen && !shCrumbMoreOpen) return;
 		const onDocClick = (e: MouseEvent) => {
 			const t = e.target as Node | null;
 			if (poCrumbMoreOpen && poCrumbNavEl && t && poCrumbNavEl.contains(t)) return;
@@ -1495,12 +1501,14 @@
 			if (rvCrumbMoreOpen && rvCrumbNavEl && t && rvCrumbNavEl.contains(t)) return;
 			if (qcCrumbMoreOpen && qcCrumbNavEl && t && qcCrumbNavEl.contains(t)) return;
 			if (vdCrumbMoreOpen && vdCrumbNavEl && t && vdCrumbNavEl.contains(t)) return;
+			if (pdCrumbMoreOpen && pdCrumbNavEl && t && pdCrumbNavEl.contains(t)) return;
 			if (shCrumbMoreOpen && shCrumbNavEl && t && shCrumbNavEl.contains(t)) return;
 			poCrumbMoreOpen = false;
 			stCrumbMoreOpen = false;
 			rvCrumbMoreOpen = false;
 			qcCrumbMoreOpen = false;
 			vdCrumbMoreOpen = false;
+			pdCrumbMoreOpen = false;
 			shCrumbMoreOpen = false;
 		};
 		document.addEventListener('mousedown', onDocClick);
@@ -1544,6 +1552,11 @@
 		if (!variantDetailDisplay) {
 			vdCrumbOverflow = 0;
 			vdCrumbMoreOpen = false;
+			poProductDetailDisplay = false;
+		}
+		if (!poProductDetailDisplay) {
+			pdCrumbOverflow = 0;
+			pdCrumbMoreOpen = false;
 		}
 		if (!poShareDisplay) {
 			shCrumbOverflow = 0;
@@ -1766,6 +1779,15 @@
 	});
 	// ── B49 (chain B): variant detail read-only ──
 	let variantDetailDisplay = $state(false);
+	let poProductDetailDisplay = $state(false);
+	let poProductDetailBusy = $state(false);
+	let poProductDetailId = $state('');
+	let poProductDetailName = $state('');
+	let poProductDetailStatus = $state('active');
+	let poProductDetailError = $state<string | undefined>(undefined);
+	let pdCrumbNavEl = $state<HTMLElement | null>(null);
+	let pdCrumbOverflow = $state(0);
+	let pdCrumbMoreOpen = $state(false);
 	// B60 (m33146): modal variant ĐẦY ĐỦ trong PO form (clone variants page) thay mini
 	// modal 2 trường — form update như trang variants (sku/barcode/price/units/...).
 	let poVariantTarget = $state<Record<string, unknown> | null>(null);
@@ -3457,14 +3479,63 @@
 			const row = suppliers.find((s) => s._id === value);
 			if (row) openSupplierEditModal(row as unknown as Record<string, unknown>);
 		} else {
-			// B60: mở draft/edit PO — variantOptions load async sau (loadVariantOptions)
-			// ⇒ variant của draft chưa chắc có trong options. KHÔNG chặn user:
-			// không tìm thấy VÀ options đã load → return (chọn lại qua panel);
-			// options CHƯA load (rỗng) → vẫn mở (detail fetch theo id ở M2).
-			if (variantOptions.length > 0 && !variantOptions.some((v) => v._id === value)) return;
 			variantDetailId = value;
 			variantDetailDisplay = true;
 			void openVariantFullEditor(); // B60: fetch chi tiết + fill form đầy đủ
+		}
+	}
+	async function openPOProductDetail() {
+		const productId = poVariantForm.productId;
+		if (!productId || poProductDetailBusy) return;
+		poProductDetailBusy = true;
+		poProductDetailError = undefined;
+		try {
+			if (!encryptionKeys) return;
+			const response = await encryption.fetchSecure('/api/admin/products/detail', { method: 'POST', body: { documentKey: productId } }, encryptionKeys);
+			if (!response.ok || !response.data) {
+				poProductDetailError = pageContents.poModal.vfProductUpdateFailed[lang];
+				return;
+			}
+			const product = response.data as { _id: string; name?: string; status?: string };
+			poProductDetailId = product._id;
+			poProductDetailName = str(product.name);
+			poProductDetailStatus = str(product.status) || 'active';
+			poProductDetailDisplay = true;
+		} catch {
+			poProductDetailError = pageContents.poModal.vfProductUpdateFailed[lang];
+		} finally {
+			poProductDetailBusy = false;
+		}
+	}
+	function closePOProductDetail() {
+		poProductDetailDisplay = false;
+		poProductDetailError = undefined;
+	}
+	function closePOEntityDetails() {
+		closePOProductDetail();
+		variantDetailDisplay = false;
+	}
+	async function submitPOProductDetail() {
+		if (!poProductDetailName.trim()) {
+			poProductDetailError = pageContents.poModal.variantDetailNameRequired[lang];
+			return;
+		}
+		if (!encryptionKeys) return;
+		poProductDetailBusy = true;
+		poProductDetailError = undefined;
+		try {
+			const response = await encryption.fetchSecure('/api/admin/products/update', { method: 'POST', body: { documentKey: poProductDetailId, name: poProductDetailName.trim(), status: poProductDetailStatus } }, encryptionKeys);
+			if (!response.ok) {
+				poProductDetailError = pageContents.poModal.vfProductUpdateFailed[lang];
+				return;
+			}
+			quickCreateProducts = quickCreateProducts.map((p) => p._id === poProductDetailId ? { ...p, name: poProductDetailName.trim(), status: poProductDetailStatus } : p);
+			toast(pageContents.poModal.vfProductUpdated[lang], 'success');
+			closePOProductDetail();
+		} catch {
+			poProductDetailError = pageContents.poModal.vfProductUpdateFailed[lang];
+		} finally {
+			poProductDetailBusy = false;
 		}
 	}
 
@@ -6308,7 +6379,7 @@
 							role="menuitem"
 							onclick={() => {
 								vdCrumbMoreOpen = false;
-								variantDetailDisplay = false;
+								closePOEntityDetails();
 							}}
 						>{pageContents.poModal.rootCrumb[lang]}</button>
 						<button
@@ -6317,7 +6388,7 @@
 							role="menuitem"
 							onclick={() => {
 								vdCrumbMoreOpen = false;
-								variantDetailDisplay = false;
+								closePOEntityDetails();
 							}}
 						>{pageContents.poModal.title[lang]}</button>
 					</div>
@@ -6327,16 +6398,14 @@
 					<button
 						type="button"
 						class="supplier-modal-title__label supplier-modal-title__crumb"
-						onclick={() => {
-							variantDetailDisplay = false;
-						}}
+						onclick={closePOEntityDetails}
 					>
 						{pageContents.poModal.rootCrumb[lang]}
 					</button>
 			{/if}
 			{#if vdCrumbOverflow < 2}
 					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
-				<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={() => { variantDetailDisplay = false; }}>{pageContents.poModal.title[lang]}</button>
+				<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOEntityDetails}>{pageContents.poModal.title[lang]}</button>
 			{/if}
 					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
 					<span class="supplier-modal-title__name supplier-modal-title__name--active">{pageContents.poModal.itemVariant[lang]}</span>
@@ -6358,6 +6427,7 @@
 						placeholder={pageContents.poModal.vfProductPlaceholder[lang]}
 						fullscreen={isMobile}
 						disabled={variantDetailBusy}
+						onTriggerDetail={() => void openPOProductDetail()}
 					/>
 					{#if poVariantErrors.productId}<span class="field-error" role="alert">{poVariantErrors.productId}</span>{/if}
 				</TextField>
@@ -6415,7 +6485,7 @@
 								<Button variant="ghost" size="sm" color="error" onClick={() => { const newAttrs = { ...poVariantForm.attributes }; delete newAttrs[attrName]; poVariantForm.attributes = newAttrs; }} aria-label={pageContents.poModal.vfAttrRemove[lang]}>✕</Button>
 							</div>
 						{/each}
-						<Button variant="outline" size="sm" onClick={poVariantAddAttribute}>{pageContents.poModal.vfAttrAdd[lang]}</Button>
+						<Button variant="outline" size="sm" data-test="po-variant-add-attribute" onClick={poVariantAddAttribute}>{pageContents.poModal.vfAttrAdd[lang]}</Button>
 					</div>
 				</fieldset>
 				<fieldset class="po-variant-fieldset">
@@ -6466,7 +6536,7 @@
 			</Modal.Container.Body>
 			<Modal.Container.Footer>
 				<span class="supplier-footer-spacer"></span>
-				<Button variant="outline" onClick={() => { variantDetailDisplay = false; }} disabled={variantDetailBusy}>
+				<Button variant="outline" onClick={closePOEntityDetails} disabled={variantDetailBusy}>
 					{pageContents.poModal.variantDetailCancel[lang]}
 				</Button>
 				<Button color="success" onClick={submitVariantFullForm} loading={variantDetailBusy} disabled={variantDetailBusy} data-test="variant-detail-save">
@@ -6476,6 +6546,47 @@
 		</Modal.Container>
 	</Modal>
 {/if}
+
+{#if poProductDetailDisplay}
+		<Modal bind:display={poProductDetailDisplay} size="sm" isDimissable class="supplier-modal-root">
+			<Modal.Container>
+				<Modal.Container.Header actionButtons={{ close: { display: true } }}>
+					<div class="supplier-modal-title" bind:this={pdCrumbNavEl}>
+						{#if pdCrumbOverflow >= 1}
+							<button type="button" class="supplier-modal-title__more" aria-label={pageContents.suppliers.modal.moreBreadcrumbs[lang]} aria-expanded={pdCrumbMoreOpen} onclick={() => (pdCrumbMoreOpen = !pdCrumbMoreOpen)}>•••</button>
+								{#if pdCrumbMoreOpen}
+									<div class="supplier-crumb-popover" role="menu">
+										{#if pdCrumbOverflow >= 1}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={closePOEntityDetails}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
+										{#if pdCrumbOverflow >= 2}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={closePOEntityDetails}>{pageContents.poModal.title[lang]}</button>{/if}
+										{#if pdCrumbOverflow >= 3}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={closePOProductDetail}>{pageContents.poModal.itemVariant[lang]}</button>{/if}
+									</div>
+								{/if}
+						{/if}
+						{#if pdCrumbOverflow < 1}<button type="button" class="supplier-modal-title__label supplier-modal-title__crumb" onclick={closePOEntityDetails}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
+						{#if pdCrumbOverflow < 2}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOEntityDetails}>{pageContents.poModal.title[lang]}</button>{/if}
+						{#if pdCrumbOverflow < 3}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOProductDetail}>{pageContents.poModal.itemVariant[lang]}</button>{/if}
+						<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name supplier-modal-title__name--active">{poProductDetailName || pageContents.poModal.vfProduct[lang]}</span>
+					</div>
+				</Modal.Container.Header>
+				<Modal.Container.Body>
+					<TextField name="po-product-name" required>
+						<Label>{pageContents.poModal.vfProductName[lang]}</Label>
+						<Input bind:value={poProductDetailName} disabled={poProductDetailBusy} maxLength={200} />
+					</TextField>
+					<TextField name="po-product-status">
+						<Label>{pageContents.poModal.vfStatus[lang]}</Label>
+						<Select bind:value={poProductDetailStatus} options={poVariantStatusOptions} clearable={false} disabled={poProductDetailBusy} />
+					</TextField>
+					{#if poProductDetailError}<p class="form-hint form-hint--error" role="alert">{poProductDetailError}</p>{/if}
+				</Modal.Container.Body>
+				<Modal.Container.Footer>
+					<span class="supplier-footer-spacer"></span>
+					<Button variant="outline" onClick={closePOProductDetail} disabled={poProductDetailBusy}>{pageContents.poModal.variantDetailCancel[lang]}</Button>
+					<Button color="success" onClick={submitPOProductDetail} loading={poProductDetailBusy} disabled={poProductDetailBusy}>{pageContents.poModal.variantDetailSave[lang]}</Button>
+				</Modal.Container.Footer>
+			</Modal.Container>
+		</Modal>
+	{/if}
 
 <!-- ── B49 (chain B): Share ảnh PO sau khi tạo thành công ── -->
 {#if poShareDisplay && poShareData}
@@ -7934,6 +8045,19 @@
 	}
 	.po-item :global(.input-datetime-root) {
 		--box-size: 2.25rem;
+		width: 100%;
+		min-width: 0;
+		max-width: 100%;
+		gap: 0.25rem;
+	}
+	.po-item :global(.input-datetime-root .dt-box) {
+		width: 0;
+		min-width: 0;
+		flex: 1 1 0;
+	}
+	.po-item :global(.input-datetime-root .dt-picker),
+	.po-item :global(.input-datetime-root .dt-clear) {
+		flex-shrink: 0;
 	}
 
 	.po-total {
