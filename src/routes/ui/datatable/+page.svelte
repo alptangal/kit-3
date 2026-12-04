@@ -432,8 +432,8 @@
 
 	<!-- (6) Loading state -->
 	<section class="demo" data-test="dt-loading">
-		<h2>Loading (placeholder)</h2>
-		<p class="demo-hint">loading → row skeleton muted (reduced-motion: không blink).</p>
+		<h2>Loading (skeleton shimmer)</h2>
+		<p class="demo-hint">loading → skeleton theo số dòng/trang và cấu trúc cột (reduced-motion: tĩnh).</p>
 		<DataTable data={productsAny} columns={columnsAny} pageSize={5} loading caption={ { vi: 'Đang tải', en: 'Loading' } } />
 	</section>
 

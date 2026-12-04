@@ -1947,11 +1947,33 @@
 		{/if}
 		<div class="datatable-cards" data-test="datatable-cards">
 			{#if configs.loading}
-				{#each Array.from({ length: Math.max(3, Math.min(pageSize, 8)) }) as _, si (si)}
+				{#each Array.from({ length: pageSize }) as _, si (si)}
+					{@const titleCol = columns.find((c) => c.id === cardFieldsDerived[0])}
+					{@const restCols = cardFieldsDerived
+						.slice(1)
+						.map((id) => columns.find((c) => c.id === id))
+						.filter((c): c is DataTableColumn<Record<string, unknown>> => !!c)}
 					<div class="datatable-card datatable-card--skeleton" aria-hidden="true">
-						<span class="datatable-skeleton datatable-card-skeleton-title"></span>
-						<span class="datatable-skeleton datatable-card-skeleton-line"></span>
-						<span class="datatable-skeleton datatable-card-skeleton-line"></span>
+						{#if selectableDerived}
+							<span class="datatable-card-check">
+								<span class="datatable-skeleton datatable-card-skeleton-check"></span>
+							</span>
+						{/if}
+						{#if titleCol}
+							<span
+								class="datatable-skeleton datatable-card-skeleton-title"
+								class:datatable-card-skeleton-status={!!titleCol.status}
+							></span>
+						{/if}
+						{#each restCols as col (col.id)}
+							<span class="datatable-card-field">
+								<span class="datatable-skeleton datatable-card-skeleton-label"></span>
+								<span
+									class="datatable-skeleton datatable-card-skeleton-value"
+									class:datatable-card-skeleton-status={!!col.status}
+								></span>
+							</span>
+						{/each}
 					</div>
 				{/each}
 			{:else if pageRows.length === 0}
@@ -2468,16 +2490,54 @@
 		text-align: center;
 	}
 
-	.datatable-card-skeleton-title {
-		height: 0.875rem;
-		max-width: 55%;
-		margin: 0;
+	.datatable-card--skeleton {
+		cursor: default;
 	}
 
-	.datatable-card-skeleton-line {
+	.datatable-skeleton {
+		@include dt.skeleton-shimmer;
+		display: block;
+		border-radius: 9999px;
+	}
+
+	.datatable-card-skeleton-title {
+		width: 55%;
+		height: 0.875rem;
+	}
+
+	.datatable-card-skeleton-check {
+		width: 1.25rem;
+		height: 1.25rem;
+		border-radius: var(--border-radius-2xs, 0.2rem);
+	}
+
+	.datatable-card-skeleton-label {
+		width: 32%;
+		max-width: 6rem;
 		height: 0.625rem;
-		max-width: 85%;
-		margin: 0;
+	}
+
+	.datatable-card-skeleton-value {
+		width: 42%;
+		max-width: 8rem;
+		height: 0.75rem;
+	}
+
+	.datatable-card-skeleton-status {
+		width: 4.5rem;
+		height: 1.5rem;
+	}
+
+	@keyframes datatable-shimmer {
+		to {
+			transform: translateX(100%);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.datatable-skeleton::after {
+			animation: none;
+		}
 	}
 
 	.datatable {

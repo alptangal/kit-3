@@ -66,7 +66,8 @@
 	);
 	const hasRows = $derived(ctx ? ctx.pageRows.length > 0 : true);
 	// số row skeleton khi loading (mặc định = pageSize, tối thiểu 3).
-	const skeletonRows = $derived(ctx ? Math.max(3, ctx.pageSize) : 3);
+	const skeletonRows = $derived(ctx?.pageSize ?? 10);
+	const skeletonWidths = ['82%', '58%', '72%', '46%', '64%'];
 
 	// ── Cell editor keyboard (Enter = confirm, Escape = cancel) ──
 	const onEditorKeydown = (e: KeyboardEvent): void => {
@@ -185,19 +186,27 @@
 					{/if}
 					{#if configs?.showIndex}
 						<td class="datatable-td datatable-td--index">
-							{#if configs?.indexCheckboxes}
-								<span class="datatable-index-num"></span>
-							{/if}
+							<span class="datatable-skeleton datatable-skeleton--index"></span>
 						</td>
 					{/if}
-					{#each ctx.columns as col (col.id)}
-						<td class="datatable-td">
-							<span class="datatable-skeleton"></span>
+					{#each ctx.columns as col, ci (col.id)}
+						<td
+							class="datatable-td"
+							class:align-left={col.align === 'left' || !col.align}
+							class:align-center={col.align === 'center'}
+							class:align-right={col.align === 'right'}
+							class:datatable-td--status={!!col.status}
+						>
+							<span
+								class="datatable-skeleton"
+								class:datatable-skeleton--status={!!col.status}
+								style:width={col.status ? '4.5rem' : skeletonWidths[ci % skeletonWidths.length]}
+							></span>
 						</td>
 					{/each}
 					{#if ctx.rowActions}
 						<td class="datatable-td datatable-td--actions">
-							<span class="datatable-skeleton"></span>
+							<span class="datatable-skeleton datatable-skeleton--action"></span>
 						</td>
 					{/if}
 				</tr>
@@ -1005,7 +1014,7 @@
 		}
 	}
 
-	// ── Loading skeleton (row muted, pulse nhẹ; reduced-motion: tĩnh) ──
+	// ── Loading skeleton: giữ đúng lưới bảng, shimmer ngang; reduced-motion: tĩnh ──
 	.datatable-row--skeleton {
 		&:hover .datatable-td {
 			background: transparent;
@@ -1016,30 +1025,37 @@
 	}
 
 	.datatable-skeleton {
+		@include dt.skeleton-shimmer;
 		display: block;
 		height: 0.75rem;
-		max-width: 75%;
-		margin: 0 auto 0;
+		max-width: 100%;
 		border-radius: 9999px;
-		background: var(--content2, hsl(240 4.76% 95.88%));
-		animation: datatable-shimmer 1.4s ease-in-out infinite;
 
 		&--check {
 			width: 1.25rem;
 			height: 1.25rem;
-			max-width: 1.25rem;
 			border-radius: var(--border-radius-2xs, 0.2rem);
-			margin: 0;
+		}
+
+		&--index {
+			width: 1.5rem;
+			margin-inline: auto;
+		}
+
+		&--status {
+			height: 1.5rem;
+			max-width: 100%;
+		}
+
+		&--action {
+			width: 3.5rem;
+			margin-left: auto;
 		}
 	}
 
 	@keyframes datatable-shimmer {
-		0%,
-		100% {
-			opacity: 1;
-		}
-		50% {
-			opacity: 0.45;
+		to {
+			transform: translateX(100%);
 		}
 	}
 
