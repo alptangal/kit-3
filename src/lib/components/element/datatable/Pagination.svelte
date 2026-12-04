@@ -42,7 +42,7 @@
 			<button
 				type="button"
 				class="datatable-pg-btn"
-				disabled={ctx.page <= 1}
+				disabled={ctx.page <= 1 || configs.loading}
 				aria-label={configs.previousText}
 				onclick={() => ctx.goToPage(ctx.page - 1)}
 			>
@@ -51,7 +51,7 @@
 			<button
 				type="button"
 				class="datatable-pg-btn"
-				disabled={ctx.page >= ctx.totalPages}
+				disabled={ctx.page >= ctx.totalPages || configs.loading}
 				aria-label={configs.nextText}
 				onclick={() => ctx.goToPage(ctx.page + 1)}
 			>

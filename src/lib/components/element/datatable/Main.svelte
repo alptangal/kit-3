@@ -1839,6 +1839,7 @@
 						aria-label={configs.searchText}
 						placeholder={configs.searchPlaceholderText}
 						value={query}
+						disabled={loadingDerived}
 						oninput={(e) => (query = (e.target as HTMLInputElement).value)}
 					/>
 					{#if query}
@@ -1862,6 +1863,7 @@
 					class:datatable-btn--attention={createAttention}
 					data-test="datatable-create"
 					aria-label={configs.createText}
+					disabled={loadingDerived}
 					onclick={() => createRow()}
 				>
 					<span aria-hidden="true">＋</span>{configs.createText}
@@ -2536,7 +2538,9 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.datatable-skeleton::after {
-			animation: none;
+			animation-name: none;
+			animation-duration: 0s;
+			animation-iteration-count: 1;
 		}
 	}
 
