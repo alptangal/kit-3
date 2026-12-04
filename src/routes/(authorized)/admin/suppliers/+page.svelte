@@ -851,6 +851,8 @@
 	// 'create' | 'edit' — cùng 1 form; edit prefill từ row + Lưu qua /suppliers/update
 	let supplierEditMode = $state<'create' | 'edit'>('create');
 	let supplierEditId = $state<string | null>(null);
+	// B63: breadcrumb supplier detail khi mở từ PO form — phản ánh đúng chuỗi step history
+	let supplierCrumbFromPO = $state(false);
 	// Form đầy đủ: phones/emails (multiple), addresses (multiple block), social
 	// (zalo/telegram/discord/facebook), images (multiple + avatarUrl con trỏ), note.
 	// NOTE: address/province/district CẤP 1 lấy từ entry đầu của addresses
@@ -1322,6 +1324,7 @@
 		openConfirm: () => (dirtyCloseDisplay = true),
 		close: () => {
 			supplierModalDisplay = false;
+			supplierCrumbFromPO = false;
 			resetSupplierPassiveFields();
 			dirtyCloseDisplay = false;
 			// Deep-link (5f): đóng modal → gỡ ?supplier khỏi URL (share link
@@ -2476,6 +2479,8 @@
 		const r = row as unknown as SupplierRow;
 		supplierEditMode = 'edit';
 		supplierEditId = r._id ?? null;
+		// B63: đánh dấu supplier modal đang mở từ PO form (breadcrumb phản ánh step history)
+		supplierCrumbFromPO = poModalDisplay;
 		supplierOriginalName = r.name ?? '';
 		// Batch 20 (A5): reset 3 state check name TRƯỚC khi render — fix lỗi
 		// mở detail NCC (chưa thao tác gì) vẫn hiện badge "Tên đã tồn tại" /
@@ -3511,9 +3516,16 @@
 		poProductDetailDisplay = false;
 		poProductDetailError = undefined;
 	}
+	function closePOVariantDetail() {
+		variantDetailDisplay = false;
+	}
 	function closePOEntityDetails() {
 		closePOProductDetail();
-		variantDetailDisplay = false;
+		closePOVariantDetail();
+	}
+	function closePOEntityChain() {
+		closePOEntityDetails();
+		poCloseGuard.attemptClose();
 	}
 	async function submitPOProductDetail() {
 		if (!poProductDetailName.trim()) {
@@ -4635,19 +4647,52 @@
 						{/if}
 					{/if}
 					{#if !isMobile || !suppliersCrumbHidden}
-						{#if isMobile}
-							<button
-								type="button"
-								class="supplier-modal-title__label supplier-modal-title__crumb"
-								disabled={supplierSubmitting}
-								onclick={() => closeGuard.attemptClose()}
-							>
-								{pageContents.title[lang]}
-							</button>
+						{#if supplierCrumbFromPO}
+							<!-- B63: supplier detail mở từ PO form — crumb phản ánh step history PO › Create PO › Supplier -->
+							{#if isMobile}
+								<button
+									type="button"
+									class="supplier-modal-title__label supplier-modal-title__crumb"
+									disabled={supplierSubmitting}
+									onclick={() => { closeGuard.attemptClose(); poCloseGuard.attemptClose(); }}
+								>
+									{pageContents.poModal.rootCrumb[lang]}
+								</button>
+							{:else}
+								<span class="supplier-modal-title__label">
+									{pageContents.poModal.rootCrumb[lang]}
+								</span>
+							{/if}
+							<span class="supplier-modal-title__name" aria-hidden="true">›</span>
+							{#if isMobile}
+								<button
+									type="button"
+									class="supplier-modal-title__name supplier-modal-title__crumb"
+									disabled={supplierSubmitting}
+									onclick={() => closeGuard.attemptClose()}
+								>
+									{pageContents.poModal.title[lang]}
+								</button>
+							{:else}
+								<span class="supplier-modal-title__name">
+									{pageContents.poModal.title[lang]}
+								</span>
+							{/if}
 						{:else}
-							<span class="supplier-modal-title__label">
-								{pageContents.title[lang]}
-							</span>
+							{#if isMobile}
+								<button
+									type="button"
+									class="supplier-modal-title__label supplier-modal-title__crumb"
+									disabled={supplierSubmitting}
+									onclick={() => closeGuard.attemptClose()}
+								>
+									{pageContents.title[lang]}
+								</button>
+							{:else}
+								<span class="supplier-modal-title__label">
+									{pageContents.title[lang]}
+								</span>
+							{/if}
 						{/if}
 					{/if}
 					{#if supplierEditMode === 'edit' && supplierForm.name}
@@ -6379,7 +6424,7 @@
 							role="menuitem"
 							onclick={() => {
 								vdCrumbMoreOpen = false;
-								closePOEntityDetails();
+								closePOEntityChain();
 							}}
 						>{pageContents.poModal.rootCrumb[lang]}</button>
 						<button
@@ -6388,7 +6433,7 @@
 							role="menuitem"
 							onclick={() => {
 								vdCrumbMoreOpen = false;
-								closePOEntityDetails();
+								closePOVariantDetail();
 							}}
 						>{pageContents.poModal.title[lang]}</button>
 					</div>
@@ -6536,7 +6581,7 @@
 			</Modal.Container.Body>
 			<Modal.Container.Footer>
 				<span class="supplier-footer-spacer"></span>
-				<Button variant="outline" onClick={closePOEntityDetails} disabled={variantDetailBusy}>
+				<Button variant="outline" onClick={closePOVariantDetail} disabled={variantDetailBusy}>
 					{pageContents.poModal.variantDetailCancel[lang]}
 				</Button>
 				<Button color="success" onClick={submitVariantFullForm} loading={variantDetailBusy} disabled={variantDetailBusy} data-test="variant-detail-save">
@@ -6556,13 +6601,13 @@
 							<button type="button" class="supplier-modal-title__more" aria-label={pageContents.suppliers.modal.moreBreadcrumbs[lang]} aria-expanded={pdCrumbMoreOpen} onclick={() => (pdCrumbMoreOpen = !pdCrumbMoreOpen)}>•••</button>
 								{#if pdCrumbMoreOpen}
 									<div class="supplier-crumb-popover" role="menu">
-										{#if pdCrumbOverflow >= 1}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={closePOEntityDetails}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
+										{#if pdCrumbOverflow >= 1}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={closePOEntityChain}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
 										{#if pdCrumbOverflow >= 2}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={closePOEntityDetails}>{pageContents.poModal.title[lang]}</button>{/if}
 										{#if pdCrumbOverflow >= 3}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={closePOProductDetail}>{pageContents.poModal.itemVariant[lang]}</button>{/if}
 									</div>
 								{/if}
 						{/if}
-						{#if pdCrumbOverflow < 1}<button type="button" class="supplier-modal-title__label supplier-modal-title__crumb" onclick={closePOEntityDetails}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
+						{#if pdCrumbOverflow < 1}<button type="button" class="supplier-modal-title__label supplier-modal-title__crumb" onclick={closePOEntityChain}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
 						{#if pdCrumbOverflow < 2}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOEntityDetails}>{pageContents.poModal.title[lang]}</button>{/if}
 						{#if pdCrumbOverflow < 3}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOProductDetail}>{pageContents.poModal.itemVariant[lang]}</button>{/if}
 						<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name supplier-modal-title__name--active">{poProductDetailName || pageContents.poModal.vfProduct[lang]}</span>
