@@ -1638,7 +1638,14 @@
 			<span class="select-spinner" aria-hidden="true"></span>
 		{/if}
 
-		<span class="select-trigger__icon" aria-hidden="true">
+		<span
+			class="select-trigger__icon"
+			aria-hidden="true"
+			onclick={(e) => {
+				e.stopPropagation();
+				configs.open();
+			}}
+		>
 			<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 				<polyline points="6 9 12 15 18 9"></polyline>
 			</svg>

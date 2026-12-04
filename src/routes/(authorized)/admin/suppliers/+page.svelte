@@ -1815,6 +1815,10 @@
 	let variantDetailBusy = $state(false);
 	let variantDetailError = $state<string | undefined>(undefined);
 	let variantDetailId = $state<string | null>(null);
+	// B64: track item index + select refs để mở lại option list từ breadcrumb
+	let poActiveVariantItemIndex = $state(0);
+	let poSupplierSelectRef = $state<any>(undefined);
+	let poVariantSelectRefs = $state<any[]>([]);
 	// B60: trạng thái của variant dùng chung 4 status variants page.
 	const poVariantStatusOptions = [
 		{ value: 'active', label: 'Active' },
@@ -3479,15 +3483,25 @@
 			variantDetailBusy = false;
 		}
 	}
-	function openSelectDetail(kind: 'supplier' | 'variant', value: string) {
+	function openSelectDetail(kind: 'supplier' | 'variant', value: string, itemIndex?: number) {
 		if (kind === 'supplier') {
 			const row = suppliers.find((s) => s._id === value);
 			if (row) openSupplierEditModal(row as unknown as Record<string, unknown>);
 		} else {
 			variantDetailId = value;
+			poActiveVariantItemIndex = itemIndex ?? 0;
 			variantDetailDisplay = true;
 			void openVariantFullEditor(); // B60: fetch chi tiết + fill form đầy đủ
 		}
+	}
+	// B64: mở lại select option list từ breadcrumb
+	function reopenSupplierSelect() {
+		closeGuard.attemptClose();
+		setTimeout(() => { poSupplierSelectRef?.open?.(); }, 150);
+	}
+	function reopenVariantSelect(itemIndex: number) {
+		closePOVariantDetail();
+		setTimeout(() => { poVariantSelectRefs[itemIndex]?.open?.(); }, 150);
 	}
 	async function openPOProductDetail() {
 		const productId = poVariantForm.productId;
@@ -4678,6 +4692,10 @@
 									{pageContents.poModal.title[lang]}
 								</span>
 							{/if}
+							<span class="supplier-modal-title__name" aria-hidden="true">›</span>
+							<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" disabled={supplierSubmitting} onclick={reopenSupplierSelect}>
+								{pageContents.poModal.supplier[lang]}
+							</button>
 						{:else}
 							{#if isMobile}
 								<button
@@ -5982,6 +6000,7 @@
 						<div class="form-field" data-field="po-supplier">
 							<span class="form-label">{pageContents.poModal.supplier[lang]}</span>
 							<Select
+								bind:this={poSupplierSelectRef}
 								class="admin-filter-select"
 								size="sm"
 								bind:value={poForm.supplierId}
@@ -6044,6 +6063,7 @@
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemVariant[lang]}</span>
 									<Select
+										bind:this={poVariantSelectRefs[index]}
 										class="admin-filter-select po-item-variant"
 										size="sm"
 										bind:value={item.variantId}
@@ -6064,7 +6084,7 @@
 												allowCreate
 										createOptionLabel={pageContents.poModal.createNew[lang]}
 										onOptionCreate={(value) => openQuickCreate('variant', value, String(index))}
-										onTriggerDetail={() => openSelectDetail('variant', item.variantId)}
+										onTriggerDetail={() => openSelectDetail('variant', item.variantId, index)}
 									onValueChange={() => {
 										// B50 (m21047): chọn variant → fill giá nhập dự kiến + hệ số đơn vị đầu tiên
 										const v = variantOptions.find((vv) => vv._id === item.variantId);
@@ -6443,17 +6463,19 @@
 					<button
 						type="button"
 						class="supplier-modal-title__label supplier-modal-title__crumb"
-						onclick={closePOEntityDetails}
+						onclick={closePOEntityChain}
 					>
 						{pageContents.poModal.rootCrumb[lang]}
 					</button>
 			{/if}
 			{#if vdCrumbOverflow < 2}
 					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
-				<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOEntityDetails}>{pageContents.poModal.title[lang]}</button>
+				<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOVariantDetail}>{pageContents.poModal.title[lang]}</button>
 			{/if}
 					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
-					<span class="supplier-modal-title__name supplier-modal-title__name--active">{pageContents.poModal.itemVariant[lang]}</span>
+					<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={() => reopenVariantSelect(poActiveVariantItemIndex)}>{pageContents.poModal.itemVariant[lang]}</button>
+					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
+					<span class="supplier-modal-title__name supplier-modal-title__name--active">{poVariantForm.displayName || pageContents.poModal.itemVariant[lang]}</span>
 				</div>
 			</Modal.Container.Header>
 			<Modal.Container.Body>
