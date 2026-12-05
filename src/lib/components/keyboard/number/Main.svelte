@@ -190,7 +190,9 @@
 		box-shadow: 0 -8px 24px -12px rgb(0 0 0 / 0.18);
 		position: fixed;
 		bottom: 0px;
-		z-index: 99;
+		// Host mount trực tiếp dưới body nên phải cao hơn modal/overlay (10000)
+		// để bàn phím không bị các layer form che khi nhập số.
+		z-index: 10500;
 		left: 50%;
 		transform: translateX(-50%);
 		width: 100%;

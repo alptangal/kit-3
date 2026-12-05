@@ -341,6 +341,7 @@
 			code: { vi: 'Mã PO', en: 'PO code' },
 			supplier: { vi: 'Nhà cung cấp', en: 'Supplier' },
 			supplierPlaceholder: { vi: 'Chọn nhà cung cấp', en: 'Select a supplier' },
+			selectSupplier: { vi: 'Chọn nhà cung cấp', en: 'Select Supplier' },
 			branch: { vi: 'Chi nhánh', en: 'Branch' },
 			branchPlaceholder: { vi: 'Chọn chi nhánh', en: 'Select a branch' },
 			expectedAt: { vi: 'Ngày dự kiến nhận', en: 'Expected at' },
@@ -353,6 +354,8 @@
 			items: { vi: 'Các mặt hàng', en: 'Items' },
 			itemVariant: { vi: 'Sản phẩm', en: 'Variant' },
 			itemVariantPlaceholder: { vi: 'Chọn sản phẩm', en: 'Select a variant' },
+			selectVariant: { vi: 'Chọn sản phẩm', en: 'Select Variant' },
+			selectProduct: { vi: 'Chọn sản phẩm gốc', en: 'Select Product' },
 			itemQuantity: { vi: 'Số lượng', en: 'Quantity' },
 			itemUnitCost: { vi: 'Đơn giá', en: 'Unit cost' },
 			itemLot: { vi: 'Số lô (tuỳ chọn)', en: 'Lot number (optional)' },
@@ -1717,6 +1720,7 @@
 		form: () => poForm,
 		openConfirm: () => (dirtyPOCloseDisplay = true),
 		close: () => {
+			closePOEntityDetails();
 			poModalDisplay = false;
 			dirtyPOCloseDisplay = false;
 		}
@@ -1729,10 +1733,52 @@
 				.filter((s): s is SupplierRow & { _id: string } => typeof s._id === 'string')
 				.map((s) => ({ value: s._id, label: s.name ?? s._id }))
 	);
+	const poSupplierSelectCrumbs = $derived.by(() => {
+		const crumbs: Array<{ label: string; kind: 'crumb' | 'current' }> = [
+			{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.title[lang], kind: 'crumb' }
+		];
+		const selected = poSupplierModalOptions.find((option) => option.value === poForm.supplierId);
+		if (selected) crumbs.push({ label: pageContents.poModal.selectSupplier[lang], kind: 'crumb' });
+		crumbs.push({
+			label: selected?.label || pageContents.poModal.selectSupplier[lang],
+			kind: 'current'
+		});
+		return crumbs;
+	});
 	const poBranchModalOptions = $derived(branches.map((b) => ({ value: b._id, label: b.name ?? b._id })));
 	const poVariantModalOptions = $derived(
 		variantOptions.map((v) => ({ value: v._id, label: v.sku ? `${v.sku} — ${v.displayName ?? ''}` : (v.displayName ?? v._id) }))
 	);
+	function poVariantSelectCrumbs(variantId: string): Array<{ label: string; kind: 'crumb' | 'current' }> {
+		const crumbs: Array<{ label: string; kind: 'crumb' | 'current' }> = [
+			{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.title[lang], kind: 'crumb' }
+		];
+		const selected = poVariantModalOptions.find((option) => option.value === variantId);
+		if (selected) crumbs.push({ label: pageContents.poModal.selectVariant[lang], kind: 'crumb' });
+		crumbs.push({
+			label: selected?.label || pageContents.poModal.selectVariant[lang],
+			kind: 'current'
+		});
+		return crumbs;
+	}
+	function poProductSelectCrumbs(): Array<{ label: string; kind: 'crumb' | 'current' }> {
+		const crumbs: Array<{ label: string; kind: 'crumb' | 'current' }> = [
+			{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.title[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.selectVariant[lang], kind: 'crumb' },
+			{ label: poVariantForm.displayName || pageContents.poModal.selectVariant[lang], kind: 'crumb' }
+		];
+		const selected = quickCreateProductOptions.find((option) => option.value === poVariantForm.productId)
+			?? quickCreateProducts.filter((product) => product._id === poVariantForm.productId).map((product) => ({ value: product._id as string, label: product.name || product._id as string }))[0];
+		if (selected) crumbs.push({ label: pageContents.poModal.selectProduct[lang], kind: 'crumb' });
+		crumbs.push({
+			label: selected?.label || pageContents.poModal.selectProduct[lang],
+			kind: 'current'
+		});
+		return crumbs;
+	}
 	// B49 (chain B): item CUỐI hợp lệ mới cho phép "Thêm dòng" (list rỗng → enabled).
 	const lastPoItemValid = $derived.by(() => {
 		if (poForm.items.length === 0) return true;
@@ -1778,7 +1824,7 @@
 	const quickCreateProductOptions = $derived(quickCreateProducts.map((p) => ({ value: p._id, label: p.name ?? p._id })));
 	// B49 (chain B): variant quick-create cần danh sách product — load khi mở modal.
 	$effect(() => {
-		if (quickCreateKind === 'variant') void loadQuickCreateProducts();
+		if (quickCreateKind === 'variant' || (variantDetailDisplay && poModalDisplay)) void loadQuickCreateProducts();
 	});
 	// ── B49 (chain B): variant detail read-only ──
 	let variantDetailDisplay = $state(false);
@@ -3224,7 +3270,7 @@
 	}
 	// Load danh sách product cho quick-create variant (load 1 lần khi mở modal).
 	async function loadQuickCreateProducts() {
-		if (!encryptionKeys || quickCreateProductsLoaded) return;
+		if (!encryptionKeys || (quickCreateProductsLoaded && quickCreateKind !== 'variant')) return;
 		try {
 			const response = await encryption.fetchSecure(
 				'/api/admin/products/list',
@@ -3386,6 +3432,13 @@
 					status: String(detail?.status ?? 'active')
 				};
 				poVariantErrors = {};
+				if (poVariantForm.productId && !quickCreateProducts.some((product) => product._id === poVariantForm.productId)) {
+					const productResponse = await encryption.fetchSecure('/api/admin/products/detail', { method: 'POST', body: { documentKey: poVariantForm.productId } }, encryptionKeys);
+					if (productResponse.ok && productResponse.data) {
+						const product = productResponse.data as { _id: string; name?: string };
+						quickCreateProducts = [...quickCreateProducts, { _id: product._id, name: str(product.name) }];
+					}
+				}
 			} else {
 				variantDetailError = resolveServerMessage(response.message, lang, pageContents.toasts.poVariantUpdateFailed);
 			}
@@ -3538,7 +3591,6 @@
 		closePOVariantDetail();
 	}
 	function closePOEntityChain() {
-		closePOEntityDetails();
 		poCloseGuard.attemptClose();
 	}
 	async function submitPOProductDetail() {
@@ -6010,11 +6062,7 @@
 								placeholder={pageContents.poModal.supplierPlaceholder[lang]}
 								disabled={poSubmitting}
 								fullscreen={isMobile}
-								fullscreenCrumbs={[
-									{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
-									{ label: pageContents.poModal.title[lang], kind: 'crumb' },
-									{ label: pageContents.poModal.supplier[lang], kind: 'current' }
-								]}
+								fullscreenCrumbs={poSupplierSelectCrumbs}
 								fullscreenCrumbTap={(i) => {
 									if (i === 0) poCloseGuard.attemptClose();
 									// nấc 1 (PO modal title) chỉ hiển thị — không hành động.
@@ -6073,11 +6121,7 @@
 										placeholder={pageContents.poModal.itemVariantPlaceholder[lang]}
 										disabled={poSubmitting}
 												fullscreen={isMobile}
-										fullscreenCrumbs={[
-											{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
-											{ label: pageContents.poModal.title[lang], kind: 'crumb' },
-											{ label: pageContents.poModal.itemVariant[lang], kind: 'current' }
-										]}
+										fullscreenCrumbs={poVariantSelectCrumbs(item.variantId)}
 										fullscreenCrumbTap={(i) => {
 											if (i === 0) poCloseGuard.attemptClose();
 										}}
@@ -6493,6 +6537,11 @@
 						clearable
 						placeholder={pageContents.poModal.vfProductPlaceholder[lang]}
 						fullscreen={isMobile}
+						fullscreenCrumbs={poProductSelectCrumbs()}
+						fullscreenCrumbTap={(i) => {
+							if (i === 0) closePOEntityChain();
+							if (i === 2 || i === 3) reopenVariantSelect(poActiveVariantItemIndex);
+						}}
 						disabled={variantDetailBusy}
 						onTriggerDetail={() => void openPOProductDetail()}
 					/>
