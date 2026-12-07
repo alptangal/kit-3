@@ -2155,12 +2155,19 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 	});
 	$effect(() => {
 		if (textFieldContext) {
-			if (textFieldContext.setValue && textFieldContext.value != value)
-				textFieldContext.setValue(value);
-			if (textFieldContext.validation?.setValid)
-				textFieldContext.validation.setValid(configs.validation.isValid);
-			textFieldContext.status.focus = configs.status.focus ?? configs.input.status.focus;
-			textFieldContext.loading = configs.loading;
+			const context = textFieldContext;
+			const contextValue = value;
+			const contextFocus = configs.status.focus ?? configs.input.status.focus;
+			const contextLoading = configs.loading;
+			const contextValid = configs.validation.isValid;
+			// Context thuộc component cha: chỉ đồng bộ, không ghi proxy của cha trong
+			// effect đang đọc nó (state_unsafe_mutation khi blur/unmount).
+			untrack(() => {
+				if (context.setValue && context.value != contextValue) context.setValue(contextValue);
+				if (context.validation?.setValid) context.validation.setValid(contextValid);
+				context.status.focus = contextFocus;
+				context.loading = contextLoading;
+			});
 		}
 		// Sync configs.value with bound value prop for validation getter.
 		// SKIP khi type='file': configs KHÔNG được phép có key `value` — Form serialize

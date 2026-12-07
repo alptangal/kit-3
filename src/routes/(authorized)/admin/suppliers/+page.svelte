@@ -3,6 +3,7 @@
 	import { flushSync, tick } from 'svelte';
 	import { Button, DataTable, Pagination, AlertDialog, Badge, Spinner } from '$components/element';
 	import type { DataTableColumn } from '$components/element/datatable';
+	import type { TranslateContent } from '$interfaces/basic';
 	import { Modal } from '$components/modal';
 	import { EmailInput, ImageUpload, Input, Label, PhoneInput, Select, Switch, TextField, Textarea, AddressInput, Description, InputDatetime } from '$components/form';
 	import { Checkbox } from '$components/form/checkbox';
@@ -16,6 +17,10 @@
 	import { resolveServerMessage } from '../_interface';
 	import { recordSearchKeyword, saveDataTablePrefs, getSearchKeywords, userPrefs, saveDraftPref, clearDraftPref, readDraftPref } from '$store/user-prefs.svelte';
 	import { createCloseGuard } from '$modules/close-guard.svelte';
+
+	function slugify(value: string) {
+		return value.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+	}
 
 	interface SupplierRow {
 		_id?: string;
@@ -398,6 +403,27 @@
 		variantDetailPriceInvalid: { vi: "Giá phải là số >= 0", en: "Price must be a number >= 0" },
 		// B60: modal variant đầy đủ trong PO form (labels giống variants page).
 		vfProduct: { vi: "Sản phẩm", en: "Product" },
+		productNameRequired: { vi: 'Vui lòng nhập tên sản phẩm', en: 'Product name is required' },
+		productDescription: { vi: 'Mô tả', en: 'Description' },
+		productCategory: { vi: 'Danh mục', en: 'Category' },
+		productBrand: { vi: 'Thương hiệu', en: 'Brand' },
+		productHasVariants: { vi: 'Sản phẩm có biến thể', en: 'Product has variants' },
+		productAttributes: { vi: 'Thuộc tính biến thể', en: 'Variant attributes' },
+		productImage: { vi: 'Ảnh sản phẩm', en: 'Product image' },
+		productStatus: { vi: 'Trạng thái', en: 'Status' },
+		productAttributeRequired: { vi: 'Sản phẩm có biến thể cần ít nhất một thuộc tính', en: 'A product with variants needs at least one attribute' },
+		selectUnit: { vi: 'Chọn đơn vị', en: 'Select Unit' },
+		unitCreateTitle: { vi: 'Tạo đơn vị', en: 'Create unit' },
+		unitCreateName: { vi: 'Tên đơn vị', en: 'Unit name' },
+		unitCreateSave: { vi: 'Tạo', en: 'Create' },
+		unitCreateRequired: { vi: 'Vui lòng nhập tên đơn vị', en: 'Unit name is required' },
+		unitCreateDuplicate: { vi: 'Đơn vị đã tồn tại', en: 'Unit already exists' },
+		unitCreateFailed: { vi: 'Không tạo được đơn vị', en: 'Could not create unit' },
+		selectCategory: { vi: 'Chọn danh mục', en: 'Select category' },
+		selectBrand: { vi: 'Chọn thương hiệu', en: 'Select brand' },
+		createCategory: { vi: 'Tạo danh mục', en: 'Create category' },
+		createBrand: { vi: 'Tạo thương hiệu', en: 'Create brand' },
+		quickCreateFailed: { vi: 'Tạo mới thất bại. Vui lòng thử lại.', en: 'Failed to create. Please try again.' },
 		vfProductPlaceholder: { vi: "Chọn sản phẩm", en: "Select a product" },
 		vfSku: { vi: "Mã SKU", en: "SKU" },
 		vfSkuPlaceholder: { vi: "Nhập SKU", en: "Enter SKU" },
@@ -1834,6 +1860,33 @@
 	let poProductDetailName = $state('');
 	let poProductDetailStatus = $state('active');
 	let poProductDetailError = $state<string | undefined>(undefined);
+	let poProductDetailCategories = $state<{ _id: string; name: string }[]>([]);
+	let poProductDetailBrands = $state<{ _id: string; name: string }[]>([]);
+	let poProductDetailForm = $state<{
+		name: string;
+		description: string;
+		categoryId: string;
+		brandId: string;
+		hasVariants: boolean;
+		variantAttributes: Record<string, string[]>;
+		imageUrl: string;
+		status: 'active' | 'inactive';
+	}>({
+		name: '', description: '', categoryId: '', brandId: '', hasVariants: true,
+		variantAttributes: {}, imageUrl: '', status: 'active'
+	});
+	let poUnitCreateDisplay = $state(false);
+	let poUnitCreateBusy = $state(false);
+	let poUnitCreateName = $state('');
+	let poUnitCreateError = $state('');
+	let poUnitCreateIndex = $state(-1);
+	let poUnitCreatePrevious: { unitName?: string; unitFactor?: number } | null = null;
+	let poProductQuickKind = $state<'category' | 'brand'>('category');
+	let poProductQuickDisplay = $state(false);
+	let poProductQuickName = $state('');
+	let poProductQuickPrevious = $state('');
+	let poProductQuickBusy = $state(false);
+	let poProductQuickError = $state('');
 	let pdCrumbNavEl = $state<HTMLElement | null>(null);
 	let pdCrumbOverflow = $state(0);
 	let pdCrumbMoreOpen = $state(false);
@@ -1865,6 +1918,9 @@
 	let poActiveVariantItemIndex = $state(0);
 	let poSupplierSelectRef = $state<any>(undefined);
 	let poVariantSelectRefs = $state<any[]>([]);
+	let poUnitSelectRefs = $state<any[]>([]);
+	let poProductCategorySelectRef = $state<any>();
+	let poProductBrandSelectRef = $state<any>();
 	// B60: trạng thái của variant dùng chung 4 status variants page.
 	const poVariantStatusOptions = [
 		{ value: 'active', label: 'Active' },
@@ -2030,6 +2086,99 @@
 		await loadSuppliers();
 	}
 
+	function addPOProductAttribute() {
+		const nextIndex = Object.keys(poProductDetailForm.variantAttributes).length + 1;
+		poProductDetailForm.variantAttributes = { ...poProductDetailForm.variantAttributes, [`attribute${nextIndex}`]: [] };
+	}
+	function renamePOProductAttribute(oldName: string, values: string[], newName: string, event?: Event) {
+		if (!event?.isTrusted || newName === oldName) return;
+		const newAttrs = { ...poProductDetailForm.variantAttributes };
+		delete newAttrs[oldName];
+		newAttrs[newName] = values;
+		poProductDetailForm.variantAttributes = newAttrs;
+	}
+	function setPOProductAttributeValues(attrName: string, raw: string, event?: Event) {
+		if (!event?.isTrusted) return;
+		const newValues = raw.split(',').map((v) => v.trim()).filter(Boolean);
+		poProductDetailForm.variantAttributes = { ...poProductDetailForm.variantAttributes, [attrName]: newValues };
+	}
+	function poUnitSelectCrumbs(index: number): Array<{ label: string; kind: 'crumb' | 'current' }> {
+		const variantId = poForm.items[index]?.variantId ?? '';
+		const variantName = variantOptions.find((v) => v._id === variantId);
+		return [
+			{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.title[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.itemVariant[lang], kind: 'crumb' },
+			{ label: variantName?.displayName || variantName?.sku || pageContents.poModal.itemVariant[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.selectUnit[lang], kind: 'current' }
+		];
+	}
+	function openPOUnitCreate(index: number, value: string) {
+		const item = poForm.items[index];
+		if (!item || !value.trim()) return;
+		poUnitCreateIndex = index;
+		poUnitCreatePrevious = item ? { unitName: item.unitName, unitFactor: item.unitFactor } : null;
+		poUnitCreateName = value.trim();
+		poUnitCreateError = '';
+		poUnitCreateDisplay = true;
+	}
+	function closePOUnitCreate() {
+		if (poUnitCreateBusy || poUnitCreateIndex < 0) return;
+		const index = poUnitCreateIndex;
+		poUnitSelectRefs[index]?.configs?.deleteOption?.(poUnitCreateName.trim());
+		const item = poForm.items[index];
+		if (item && poUnitCreatePrevious) {
+			item.unitName = poUnitCreatePrevious.unitName;
+			item.unitFactor = poUnitCreatePrevious.unitFactor;
+		}
+		poUnitCreateDisplay = false;
+		poUnitCreateIndex = -1;
+		poUnitCreatePrevious = null;
+	}
+	async function submitPOUnitCreate() {
+		const name = poUnitCreateName.trim();
+		const item = poForm.items[poUnitCreateIndex];
+		if (!name || !item?.variantId || !encryptionKeys || poUnitCreateBusy) {
+			poUnitCreateError = pageContents.poModal.unitCreateRequired[lang];
+			return;
+		}
+		poUnitCreateBusy = true;
+		poUnitCreateError = '';
+		try {
+			const detailResponse = await encryption.fetchSecure('/api/admin/variants/detail', { method: 'POST', body: { documentKey: item.variantId } }, encryptionKeys);
+			if (!detailResponse.ok) throw new Error('variant detail failed');
+			const detail = (detailResponse.data ?? {}) as Record<string, unknown>;
+			const units = ((detail.units ?? []) as Array<{ name: string; factor: number; price?: number | null }>);
+			if (units.some((unit) => unit.name.toLowerCase() === name.toLowerCase())) {
+				poUnitCreateError = pageContents.poModal.unitCreateDuplicate[lang];
+				return;
+			}
+			const response = await encryption.fetchSecure('/api/admin/variants/update', {
+				method: 'POST',
+				body: { documentKey: item.variantId, units: [...units, { name, factor: 1, price: null }] }
+			}, encryptionKeys);
+			if (!response.ok) {
+				poUnitCreateError = resolveServerMessage(response.message, lang, pageContents.poModal.unitCreateFailed);
+				return;
+			}
+			item.unitName = name;
+			item.unitFactor = 1;
+			poUnitCreateDisplay = false;
+			poUnitCreateIndex = -1;
+			poUnitCreatePrevious = null;
+			await loadVariantOptions();
+		} catch (error) {
+			poUnitCreateError = pageContents.poModal.unitCreateFailed[lang];
+			if (import.meta.env.DEV) console.error('[admin/suppliers] unit create failed:', error);
+		} finally {
+			poUnitCreateBusy = false;
+		}
+	}
+	function removePOProductAttribute(attrName: string) {
+		const newAttrs = { ...poProductDetailForm.variantAttributes };
+		delete newAttrs[attrName];
+		poProductDetailForm.variantAttributes = newAttrs;
+	}
 	function getBranchLabel(branchId?: string | null): string {
 		if (!branchId) return '—';
 		const branch = branches.find((b) => b._id === branchId);
@@ -3563,15 +3712,31 @@
 		poProductDetailError = undefined;
 		try {
 			if (!encryptionKeys) return;
-			const response = await encryption.fetchSecure('/api/admin/products/detail', { method: 'POST', body: { documentKey: productId } }, encryptionKeys);
+			const [response, catRes, brandRes] = await Promise.all([
+				encryption.fetchSecure('/api/admin/products/detail', { method: 'POST', body: { documentKey: productId } }, encryptionKeys),
+				encryption.fetchSecure('/api/admin/categories/list', { method: 'POST', body: { page: 1, pageSize: 100 } }, encryptionKeys),
+				encryption.fetchSecure('/api/admin/brands/list', { method: 'POST', body: { page: 1, pageSize: 100 } }, encryptionKeys)
+			]);
 			if (!response.ok || !response.data) {
 				poProductDetailError = pageContents.poModal.vfProductUpdateFailed[lang];
 				return;
 			}
-			const product = response.data as { _id: string; name?: string; status?: string };
+			const product = response.data as { _id: string; name?: string; status?: string; description?: string; categoryId?: string; brandId?: string; hasVariants?: boolean; variantAttributes?: Record<string, string[]>; imageUrl?: string };
 			poProductDetailId = product._id;
 			poProductDetailName = str(product.name);
 			poProductDetailStatus = str(product.status) || 'active';
+			poProductDetailForm = {
+				name: str(product.name),
+				description: str(product.description),
+				categoryId: str(product.categoryId),
+				brandId: str(product.brandId),
+				hasVariants: product.hasVariants ?? true,
+				variantAttributes: { ...product.variantAttributes ?? {} },
+				imageUrl: str(product.imageUrl),
+				status: (str(product.status) || 'active') as 'active' | 'inactive'
+			};
+			poProductDetailCategories = ((catRes.data as { categories?: { _id: string; name: string }[] } | undefined)?.categories ?? []).map((c) => ({ _id: c._id, name: c.name }));
+			poProductDetailBrands = ((brandRes.data as { brands?: { _id: string; name: string }[] } | undefined)?.brands ?? []).map((b) => ({ _id: b._id, name: b.name }));
 			poProductDetailDisplay = true;
 		} catch {
 			poProductDetailError = pageContents.poModal.vfProductUpdateFailed[lang];
@@ -3580,11 +3745,100 @@
 		}
 	}
 	function closePOProductDetail() {
+		if (poProductQuickBusy) return;
+		poProductQuickDisplay = false;
 		poProductDetailDisplay = false;
 		poProductDetailError = undefined;
 	}
 	function closePOVariantDetail() {
 		variantDetailDisplay = false;
+	}
+	function poProductCrumbs(kind: 'category' | 'brand'): Array<{ label: string; kind: 'crumb' | 'current' }> {
+		const selected = quickCreateProductOptions.find((option) => option.value === poVariantForm.productId)
+			?? quickCreateProducts.filter((product) => product._id === poVariantForm.productId).map((product) => ({ value: product._id as string, label: product.name || product._id as string }))[0];
+		return [
+			{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.title[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.selectVariant[lang], kind: 'crumb' },
+			{ label: poVariantForm.displayName || pageContents.poModal.selectVariant[lang], kind: 'crumb' },
+			...(selected ? [{ label: pageContents.poModal.selectProduct[lang], kind: 'crumb' as const }] : []),
+			{ label: poProductDetailName || pageContents.poModal.vfProductName[lang], kind: 'crumb' as const },
+			{ label: kind === 'category' ? pageContents.poModal.selectCategory[lang] : pageContents.poModal.selectBrand[lang], kind: 'current' as const }
+		];
+	}
+	function poProductQuickCrumbs() {
+		const crumbs = poProductCrumbs(poProductQuickKind);
+		return [...crumbs.slice(0, -1), {
+			label: poProductQuickKind === 'category' ? pageContents.poModal.createCategory[lang] : pageContents.poModal.createBrand[lang],
+			kind: 'current' as const
+		}];
+	}
+	function openPOProductQuickCreate(kind: 'category' | 'brand', value: string) {
+		poProductQuickKind = kind;
+		poProductQuickPrevious = kind === 'category' ? poProductDetailForm.categoryId : poProductDetailForm.brandId;
+		poProductQuickName = value.trim();
+		poProductQuickError = '';
+		poProductQuickDisplay = true;
+	}
+		function closePOProductQuickCreate() {
+		if (poProductQuickBusy) return;
+		const optionRef = poProductQuickKind === 'category' ? poProductCategorySelectRef : poProductBrandSelectRef;
+		optionRef?.configs?.deleteOption?.(poProductQuickName.trim());
+		if (poProductQuickKind === 'category') poProductDetailForm.categoryId = poProductQuickPrevious;
+		else poProductDetailForm.brandId = poProductQuickPrevious;
+		poProductQuickDisplay = false;
+		poProductQuickError = '';
+	}
+	async function submitPOProductQuickCreate() {
+		const name = poProductQuickName.trim();
+		if (!name || poProductQuickBusy || !encryptionKeys) return;
+		poProductQuickBusy = true;
+		poProductQuickError = '';
+		try {
+			const kind = poProductQuickKind;
+			const response = await encryption.fetchSecure(`/api/admin/${kind === 'category' ? 'categories' : 'brands'}/create`, {
+				method: 'POST',
+				body: { name, slug: slugify(name), description: '', status: 'active' }
+			}, encryptionKeys);
+			const result = response as { ok?: boolean; data?: { documentKey?: string }; message?: TranslateContent | string };
+			if (!result.ok) {
+				poProductQuickError = resolveServerMessage(result.message, lang, pageContents.poModal.quickCreateFailed);
+				return;
+			}
+			const id = result.data?.documentKey;
+			if (!id) {
+				poProductQuickError = pageContents.poModal.quickCreateFailed[lang];
+				return;
+			}
+			if (kind === 'category') {
+				poProductCategorySelectRef?.configs?.deleteOption?.(name);
+				poProductDetailForm.categoryId = id;
+				await loadPOProductDetailOptions('category');
+			} else {
+				poProductBrandSelectRef?.configs?.deleteOption?.(name);
+				poProductDetailForm.brandId = id;
+				await loadPOProductDetailOptions('brand');
+			}
+			poProductQuickDisplay = false;
+			} catch (error) {
+			poProductQuickError = pageContents.poModal.quickCreateFailed[lang];
+			if (import.meta.env.DEV) console.error('[admin/suppliers] product option create failed:', error);
+		} finally {
+			poProductQuickBusy = false;
+		}
+	}
+	async function loadPOProductDetailOptions(kind: 'category' | 'brand', query?: string) {
+		if (!encryptionKeys) return [];
+		const response = await encryption.fetchSecure(`/api/admin/${kind === 'category' ? 'categories' : 'brands'}/list`, {
+			method: 'POST',
+			body: { page: 1, pageSize: 100, search: query || undefined }
+		}, encryptionKeys);
+		const result = response as { ok?: boolean; data?: { categories?: Array<{ _id: string; name: string }>; brands?: Array<{ _id: string; name: string }> } };
+		if (!result.ok) return [];
+		const items = (kind === 'category' ? result.data?.categories : result.data?.brands) ?? [];
+		if (kind === 'category') poProductDetailCategories = items;
+		else poProductDetailBrands = items;
+		return items.map((item) => ({ value: item._id, label: item.name }));
 	}
 	function closePOEntityDetails() {
 		closePOProductDetail();
@@ -3594,21 +3848,27 @@
 		poCloseGuard.attemptClose();
 	}
 	async function submitPOProductDetail() {
-		if (!poProductDetailName.trim()) {
-			poProductDetailError = pageContents.poModal.variantDetailNameRequired[lang];
+			const name = poProductDetailForm.name.trim();
+		if (name.length < 2) {
+			poProductDetailError = pageContents.poModal.productNameRequired[lang];
+			return;
+		}
+		if (poProductDetailForm.hasVariants && Object.keys(poProductDetailForm.variantAttributes).length === 0) {
+			poProductDetailError = pageContents.poModal.productAttributeRequired[lang];
 			return;
 		}
 		if (!encryptionKeys) return;
 		poProductDetailBusy = true;
 		poProductDetailError = undefined;
 		try {
-			const response = await encryption.fetchSecure('/api/admin/products/update', { method: 'POST', body: { documentKey: poProductDetailId, name: poProductDetailName.trim(), status: poProductDetailStatus } }, encryptionKeys);
+			const response = await encryption.fetchSecure('/api/admin/products/update', { method: 'POST', body: { documentKey: poProductDetailId, ...poProductDetailForm, name } }, encryptionKeys);
 			if (!response.ok) {
-				poProductDetailError = pageContents.poModal.vfProductUpdateFailed[lang];
+				poProductDetailError = resolveServerMessage(response.message, lang, pageContents.poModal.vfProductUpdateFailed);
 				return;
 			}
-			quickCreateProducts = quickCreateProducts.map((p) => p._id === poProductDetailId ? { ...p, name: poProductDetailName.trim(), status: poProductDetailStatus } : p);
-			toast(pageContents.poModal.vfProductUpdated[lang], 'success');
+			poVariantForm.productId = poProductDetailId;
+			quickCreateProducts = quickCreateProducts.map((p) => p._id === poProductDetailId ? { ...p, name, status: poProductDetailForm.status } : p);
+			showToast(pageContents.poModal.vfProductUpdated[lang], 'success');
 			closePOProductDetail();
 		} catch {
 			poProductDetailError = pageContents.poModal.vfProductUpdateFailed[lang];
@@ -6050,7 +6310,7 @@
 					</div>
 					<div class="form-grid-2">
 						<div class="form-field" data-field="po-supplier">
-							<span class="form-label">{pageContents.poModal.supplier[lang]}</span>
+							<span class="form-label">{pageContents.poModal.supplier[lang]}<span class="color-[var(--error)]">*</span></span>
 							<Select
 								bind:this={poSupplierSelectRef}
 								class="admin-filter-select"
@@ -6074,7 +6334,7 @@
 							/>
 						</div>
 						<div class="form-field" data-field="po-branch">
-							<span class="form-label">{pageContents.poModal.branch[lang]}</span>
+							<span class="form-label">{pageContents.poModal.branch[lang]}<span class="color-[var(--error)]">*</span></span>
 							<Select
 								class="admin-filter-select"
 								size="sm"
@@ -6101,7 +6361,7 @@
 					</div>
 
 					<div class="items-block" data-field="po-items">
-						<p class="form-label">{pageContents.poModal.items[lang]}</p>
+						<p class="form-label">{pageContents.poModal.items[lang]}<span class="color-[var(--error)]">*</span></p>
 						{#each poForm.items as item, index (index)}
 							<!-- B49 (chain B): highlight dòng trùng variant -->
 							<div class="po-item" class:po-item--dup={poItemDuplicate(index)}>
@@ -6109,7 +6369,7 @@
 								<Badge class="po-item-stt" label={`#${index + 1}`} size="xs" variant="solid" color={poItemDuplicate(index) ? 'error' : 'primary'} />
 								<button type="button" class="po-item-remove" aria-label={pageContents.poModal.removeItem[lang]} disabled={poSubmitting} onclick={() => removePOItem(index)}>✕</button>
 								<div class="po-item-field">
-									<span class="form-label po-item-label">{pageContents.poModal.itemVariant[lang]}</span>
+									<span class="form-label po-item-label">{pageContents.poModal.itemVariant[lang]}<span class="color-[var(--error)]">*</span></span>
 									<Select
 										bind:this={poVariantSelectRefs[index]}
 										class="admin-filter-select po-item-variant"
@@ -6138,7 +6398,7 @@
 									/>
 								</div>
 								<div class="po-item-field">
-									<span class="form-label po-item-label">{pageContents.poModal.itemQuantity[lang]}</span>
+									<span class="form-label po-item-label">{pageContents.poModal.itemQuantity[lang]}<span class="color-[var(--error)]">*</span></span>
 									<Input class="po-item-num" type="number" value={item.quantity > 0 ? String(item.quantity) : ""} disabled={poSubmitting} placeholder={pageContents.poModal.itemQuantity[lang]}
 					  events={[{ events: { input(e) { const v = Number((e as { target?: HTMLInputElement }).target?.value); item.quantity = Number.isFinite(v) && v > 0 ? v : 0; } } }]} />
 								</div>
@@ -6146,15 +6406,23 @@
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemUnit[lang]}</span>
 									<Select
+										bind:this={poUnitSelectRefs[index]}
 										class="admin-filter-select po-item-unit"
 										size="sm"
 										bind:value={item.unitName}
 										options={variantOptions.find((v) => v._id === item.variantId)?.units?.map((u) => ({ value: u.name, label: u.name })) ?? []}
+										searchable
 										allowCreate
-										createOptionLabel={pageContents.poModal.itemUnitHint[lang]}
+										createOptionLabel={pageContents.poModal.createNew[lang]}
+										onOptionCreate={(value) => openPOUnitCreate(index, value)}
+										fullscreen={isMobile}
+										fullscreenCrumbs={poUnitSelectCrumbs(index)}
+										fullscreenCrumbTap={(i) => {
+											if (i === 0) poCloseGuard.attemptClose();
+										}}
 										clearable
 										placeholder={pageContents.poModal.itemUnitPlaceholder[lang]}
-										disabled={poSubmitting}
+										disabled={poSubmitting || !item.variantId}
 									/>
 								</div>
 								<!-- B50 (m21047): giá nhập dự kiến fill từ PO gần nhất — user sửa được -->
@@ -6664,12 +6932,12 @@
 {/if}
 
 {#if poProductDetailDisplay}
-		<Modal bind:display={poProductDetailDisplay} size="sm" isDimissable class="supplier-modal-root">
+		<Modal bind:display={poProductDetailDisplay} size="lg" isDimissable class="supplier-modal-root" onCloseAttempt={() => { if (poProductQuickBusy || poProductDetailBusy) return false; closePOProductDetail(); return false; }}>
 			<Modal.Container>
 				<Modal.Container.Header actionButtons={{ close: { display: true } }}>
 					<div class="supplier-modal-title" bind:this={pdCrumbNavEl}>
 						{#if pdCrumbOverflow >= 1}
-							<button type="button" class="supplier-modal-title__more" aria-label={pageContents.suppliers.modal.moreBreadcrumbs[lang]} aria-expanded={pdCrumbMoreOpen} onclick={() => (pdCrumbMoreOpen = !pdCrumbMoreOpen)}>•••</button>
+							<button type="button" class="supplier-modal-title__more" aria-label={pageContents.supplierModal.crumbMore[lang]} aria-expanded={pdCrumbMoreOpen} onclick={() => (pdCrumbMoreOpen = !pdCrumbMoreOpen)}>•••</button>
 								{#if pdCrumbMoreOpen}
 									<div class="supplier-crumb-popover" role="menu">
 										{#if pdCrumbOverflow >= 1}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={closePOEntityChain}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
@@ -6681,18 +6949,53 @@
 						{#if pdCrumbOverflow < 1}<button type="button" class="supplier-modal-title__label supplier-modal-title__crumb" onclick={closePOEntityChain}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
 						{#if pdCrumbOverflow < 2}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOEntityDetails}>{pageContents.poModal.title[lang]}</button>{/if}
 						{#if pdCrumbOverflow < 3}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOProductDetail}>{pageContents.poModal.itemVariant[lang]}</button>{/if}
-						<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name supplier-modal-title__name--active">{poProductDetailName || pageContents.poModal.vfProduct[lang]}</span>
+						<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name">{poVariantForm.displayName.trim() || poVariantForm.sku.trim() || pageContents.poModal.itemVariant[lang]}</span>
+					<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name">{pageContents.poModal.selectProduct[lang]}</span>
+					<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name supplier-modal-title__name--active">{poProductDetailName || pageContents.poModal.vfProduct[lang]}</span>
 					</div>
 				</Modal.Container.Header>
 				<Modal.Container.Body>
-					<TextField name="po-product-name" required>
-						<Label>{pageContents.poModal.vfProductName[lang]}</Label>
-						<Input bind:value={poProductDetailName} disabled={poProductDetailBusy} maxLength={200} />
-					</TextField>
-					<TextField name="po-product-status">
-						<Label>{pageContents.poModal.vfStatus[lang]}</Label>
-						<Select bind:value={poProductDetailStatus} options={poVariantStatusOptions} clearable={false} disabled={poProductDetailBusy} />
-					</TextField>
+					<div class="po-product-detail-form">
+						<TextField name="po-product-name" required>
+							<Label>{pageContents.poModal.vfProductName[lang]}</Label>
+							<Input bind:value={poProductDetailForm.name} disabled={poProductDetailBusy} maxLength={200} />
+						</TextField>
+						<TextField name="po-product-description">
+							<Label>{pageContents.poModal.productDescription[lang]}</Label>
+							<Textarea bind:value={poProductDetailForm.description} disabled={poProductDetailBusy} />
+						</TextField>
+						<div class="po-product-detail-grid">
+							<TextField name="po-product-category">
+								<Label>{pageContents.poModal.productCategory[lang]}</Label>
+								<Select bind:this={poProductCategorySelectRef} bind:value={poProductDetailForm.categoryId} options={poProductDetailCategories.map((c) => ({ value: c._id, label: c.name }))} searchable clearable remoteSearch loadOptions={(query) => loadPOProductDetailOptions('category', query)} allowCreate createOptionLabel={pageContents.poModal.createNew[lang]} onOptionCreate={(value) => openPOProductQuickCreate('category', value)} fullscreen={isMobile} fullscreenCrumbs={poProductCrumbs('category')} fullscreenCrumbTap={(index) => { if (index === 0) { closePOEntityChain(); } else if (index === poProductSelectCrumbs().length) { closePOProductDetail(); } }} disabled={poProductDetailBusy} />
+							</TextField>
+							<TextField name="po-product-brand">
+								<Label>{pageContents.poModal.productBrand[lang]}</Label>
+								<Select bind:this={poProductBrandSelectRef} bind:value={poProductDetailForm.brandId} options={poProductDetailBrands.map((b) => ({ value: b._id, label: b.name }))} searchable clearable remoteSearch loadOptions={(query) => loadPOProductDetailOptions('brand', query)} allowCreate createOptionLabel={pageContents.poModal.createNew[lang]} onOptionCreate={(value) => openPOProductQuickCreate('brand', value)} fullscreen={isMobile} fullscreenCrumbs={poProductCrumbs('brand')} fullscreenCrumbTap={(index) => { if (index === 0) { closePOEntityChain(); } else if (index === poProductSelectCrumbs().length) { closePOProductDetail(); } }} disabled={poProductDetailBusy} />
+							</TextField>
+						</div>
+						<Switch bind:checked={poProductDetailForm.hasVariants} label={pageContents.poModal.productHasVariants[lang]} disabled={poProductDetailBusy} />
+						{#if poProductDetailForm.hasVariants}
+							<div class="po-product-attributes">
+								<span class="form-label">{pageContents.poModal.productAttributes[lang]}</span>
+								{#each Object.entries(poProductDetailForm.variantAttributes) as [attrName, values], i (attrName)}
+									<div class="po-product-attribute-row">
+										<Input value={attrName} placeholder={pageContents.poModal.vfAttrName[lang]} disabled={poProductDetailBusy}
+											events={[{ events: { input(e) { renamePOProductAttribute(attrName, values, ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '', e as Event | undefined); } } }]} />
+										<Input value={values.join(', ')} placeholder={pageContents.poModal.vfAttrValue[lang]} disabled={poProductDetailBusy}
+											events={[{ events: { input(e) { setPOProductAttributeValues(attrName, ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '', e as Event | undefined); } } }]} />
+										<Button variant="ghost" size="sm" color="error" onClick={() => removePOProductAttribute(attrName)} aria-label={pageContents.poModal.vfAttrRemove[lang]}>✕</Button>
+									</div>
+								{/each}
+								<Button variant="outline" size="sm" onClick={addPOProductAttribute} disabled={poProductDetailBusy}>{pageContents.poModal.vfAttrAdd[lang]}</Button>
+							</div>
+						{/if}
+						<ImageUpload bind:value={poProductDetailForm.imageUrl} label={pageContents.poModal.productImage[lang]} disabled={poProductDetailBusy} />
+						<TextField name="po-product-status">
+							<Label>{pageContents.poModal.productStatus[lang]}</Label>
+							<Select bind:value={poProductDetailForm.status} options={poVariantStatusOptions} clearable={false} disabled={poProductDetailBusy} />
+						</TextField>
+					</div>
 					{#if poProductDetailError}<p class="form-hint form-hint--error" role="alert">{poProductDetailError}</p>{/if}
 				</Modal.Container.Body>
 				<Modal.Container.Footer>
@@ -6786,6 +7089,71 @@
 				<Button color="default" variant="ghost" disabled={poShareBusy} onClick={() => { poShareDisplay = false; }}>
 					{pageContents.poModal.shareClose[lang]}
 				</Button>
+			</Modal.Container.Footer>
+		</Modal.Container>
+	</Modal>
+{/if}
+
+<!-- ── Modal tạo nhanh Category / Brand cho Product trong PO ── -->
+{#if poProductQuickDisplay}
+	<Modal bind:display={poProductQuickDisplay} size="lg" isDimissable class="supplier-modal-root" onCloseAttempt={() => { if (poProductQuickBusy) return false; closePOProductQuickCreate(); return false; }}>
+		<Modal.Container>
+			<Modal.Container.Header actionButtons={{ close: { display: !isMobile } }}>
+				<div class="supplier-modal-title">
+					{#each poProductQuickCrumbs() as crumb, crumbIndex (crumbIndex)}
+						{#if crumbIndex > 0}<span class="supplier-modal-title__name" aria-hidden="true">›</span>{/if}
+						{#if crumbIndex === poProductQuickCrumbs().length - 1}
+							<span class="supplier-modal-title__name supplier-modal-title__name--active">{crumb.label}</span>
+						{:else if crumbIndex === 0}
+							<button type="button" class="supplier-modal-title__label supplier-modal-title__crumb" onclick={() => { closePOProductQuickCreate(); closePOEntityChain(); }}>{crumb.label}</button>
+						{:else}
+							<span class="supplier-modal-title__name">{crumb.label}</span>
+						{/if}
+					{/each}
+				</div>
+			</Modal.Container.Header>
+			<Modal.Container.Body>
+				{#if poProductQuickError}<div class="form-error-banner" role="alert">{poProductQuickError}</div>{/if}
+				<TextField name="po-product-option-name" required>
+					<Label>{pageContents.poModal.quickCreateName[lang]}</Label>
+					<Input bind:value={poProductQuickName} disabled={poProductQuickBusy} />
+				</TextField>
+			</Modal.Container.Body>
+			<Modal.Container.Footer>
+				<Button color="success" onClick={submitPOProductQuickCreate} loading={poProductQuickBusy} disabled={poProductQuickBusy || !poProductQuickName.trim()}>{pageContents.poModal.quickCreate[lang]}</Button>
+				<Button variant="outline" onClick={closePOProductQuickCreate} disabled={poProductQuickBusy}>{pageContents.poModal.variantDetailCancel[lang]}</Button>
+			</Modal.Container.Footer>
+		</Modal.Container>
+	</Modal>
+{/if}
+
+<!-- ── Modal tạo đơn vị quy đổi cho Variant trong PO ── -->
+{#if poUnitCreateDisplay}
+	<Modal bind:display={poUnitCreateDisplay} size="lg" isDimissable class="supplier-modal-root" onCloseAttempt={() => { if (poUnitCreateBusy) return false; closePOUnitCreate(); return false; }}>
+		<Modal.Container>
+			<Modal.Container.Header>
+				<div class="supplier-modal-title">
+					<button type="button" class="supplier-modal-title__label supplier-modal-title__crumb" onclick={() => { closePOUnitCreate(); poCloseGuard.attemptClose(); }}>{pageContents.poModal.rootCrumb[lang]}</button>
+					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
+					<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOUnitCreate}>{pageContents.poModal.title[lang]}</button>
+					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
+					<span class="supplier-modal-title__name">{pageContents.poModal.itemVariant[lang]}</span>
+					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
+					<span class="supplier-modal-title__name">{variantOptions.find((v) => v._id === poForm.items[poUnitCreateIndex]?.variantId)?.displayName || pageContents.poModal.itemVariant[lang]}</span>
+					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
+					<span class="supplier-modal-title__name supplier-modal-title__name--active">{pageContents.poModal.unitCreateTitle[lang]}</span>
+				</div>
+			</Modal.Container.Header>
+			<Modal.Container.Body>
+				<TextField name="po-unit-name" required>
+					<Label>{pageContents.poModal.unitCreateName[lang]}</Label>
+					<Input bind:value={poUnitCreateName} disabled={poUnitCreateBusy} />
+				</TextField>
+				{#if poUnitCreateError}<p class="color-[var(--error)]">{poUnitCreateError}</p>{/if}
+			</Modal.Container.Body>
+			<Modal.Container.Footer>
+				<Button color="success" onClick={submitPOUnitCreate} loading={poUnitCreateBusy} disabled={poUnitCreateBusy}>{pageContents.poModal.unitCreateSave[lang]}</Button>
+				<Button variant="outline" onClick={closePOUnitCreate} disabled={poUnitCreateBusy}>{pageContents.poModal.variantDetailCancel[lang]}</Button>
 			</Modal.Container.Footer>
 		</Modal.Container>
 	</Modal>

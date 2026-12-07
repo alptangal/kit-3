@@ -11,6 +11,7 @@ import { broadcastDbChange } from '$lib/server/db-broadcast';
 import { ProductAdminService } from '$lib/server/db/products';
 import { AnalyticsService } from '$lib/server/db/analytics';
 import { cbData } from '$modules/couchbase/clients';
+import type { VariantUnit } from '$modules/schema';
 
 const cbVariantsForHistory = cbData('product_variants');
 
@@ -31,6 +32,7 @@ export const POST: RequestHandler = async (event) => {
 			trackExpiry?: boolean;
 			lowStockThreshold?: number | null;
 			imageUrl?: string | null;
+			units?: VariantUnit[];
 			status?: string;
 		}>(event);
 		if (!read.ok) return read.response;

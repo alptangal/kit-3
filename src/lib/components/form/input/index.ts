@@ -387,9 +387,14 @@ export function createDefaultInputEvents(
 					});
 				},
 				blur() {
-					configs.input.status.focus = false;
-					configs.status.focus = false;
-					if (textFieldContext) textFieldContext.status.selectAll = false;
+					// Blur có thể được dispatch đồng bộ từ focus-sync effect. Ghi proxy
+					// trong lúc effect tracking sẽ gây state_unsafe_mutation; chuyển sang
+					// microtask để cập nhật cả Input và TextField sau effect hiện tại.
+					queueMicrotask(() => {
+						configs.input.status.focus = false;
+						configs.status.focus = false;
+						if (textFieldContext) textFieldContext.status.selectAll = false;
+					});
 				},
 				keydown(e) {
 					const event = e as KeyboardEvent;
