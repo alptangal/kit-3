@@ -1038,6 +1038,14 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 										const event = e as CustomEvent<string>;
 										event.preventDefault();
 										const key = event.detail as NumberKeyAllowed;
+										const inputRef = configs.input.number.ref;
+										const selectionStart = inputRef?.selectionStart ?? undefined;
+										const selectionEnd = inputRef?.selectionEnd ?? selectionStart;
+										if (selectionStart !== undefined && selectionEnd !== selectionStart && !['ac', 'del', '='].includes(key)) {
+											value = value.slice(0, selectionStart) + key + value.slice(selectionEnd);
+											configs.status.currentCursor = selectionStart + 1;
+											return;
+										}
 										const currentIndex = configs.status.currentCursor;
 										if (key == 'ac') {
 											value = '';
@@ -1142,6 +1150,7 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 							textFieldContext,
 							formContext
 						) ?? []),
+						...(props.events ?? []),
 						{
 							events: {
 								mousedown: {
@@ -1313,6 +1322,7 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 							textFieldContext,
 							formContext
 						) ?? []),
+						...(props.events ?? []),
 						{
 							events: {
 								mousedown: {
@@ -2143,8 +2153,10 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 		if (!configs.ref || configs.status.reseting) return;
 		const previousValue = value;
 		if (value) {
-			configs.ref.dispatchEvent(new Event('input'));
-			configs.ref.dispatchEvent(new Event('keypress'));
+			const inputRef = configs.input[configs.type]?.ref as HTMLInputElement | undefined;
+			if (inputRef && inputRef.value !== value) inputRef.value = value;
+			configs.ref.dispatchEvent(new CustomEvent('input', { detail: { value } }));
+			configs.ref.dispatchEvent(new CustomEvent('keypress', { detail: { value } }));
 		}
 		if (value != configs.previousValue && !configs.status.focus) {
 			configs.ref.dispatchEvent(new Event('change'));

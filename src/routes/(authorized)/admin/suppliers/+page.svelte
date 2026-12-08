@@ -1118,8 +1118,17 @@
 			}
 			return false;
 		};
+		const contentOverflows = () => {
+			const items = Array.from(nav.children).filter((element) => {
+				const item = element as HTMLElement;
+				return !item.classList.contains('supplier-crumb-popover') && item.getClientRects().length > 0;
+			});
+			const last = items.at(-1) as HTMLElement | undefined;
+			return !!last && last.offsetLeft + last.offsetWidth > nav.clientWidth + 1;
+		};
+		const overflows = () => anyTruncated() || contentOverflows();
 		let guard = 0;
-		while (anyTruncated() && guard < 8) {
+		while (overflows() && guard < 8) {
 			setOverflow(getOverflow() + 1);
 			guard += 1;
 			await tick();
@@ -1128,7 +1137,7 @@
 			setOverflow(getOverflow() - 1);
 			guard += 1;
 			await tick();
-			if (anyTruncated()) {
+			if (overflows()) {
 				setOverflow(getOverflow() + 1);
 				break;
 			}
@@ -1817,11 +1826,11 @@
 	const lastPoItemValid = $derived.by(() => {
 		if (poForm.items.length === 0) return true;
 		const last = poForm.items[poForm.items.length - 1];
-		return !!last.variantId && Number.isFinite(last.quantity) && last.quantity > 0;
+		return !!last.variantId && last.quantity !== null && last.quantity !== undefined && (typeof last.quantity !== 'string' || last.quantity.trim() !== '') && Number.isFinite(Number(last.quantity)) && Number(last.quantity) > 0;
 	});
 
 	// B50 (m21047): nút Save PO disabled khi form invalid — disable thay vì báo lỗi lúc bấm.
-	const poFormInvalid = $derived(validatePOForm() !== undefined);
+	const poFormInvalid = $derived(validatePOForm() !== undefined || !encryptionKeys);
 	// B49 (chain B): 2 dòng trùng variantId → highlight + chặn submit.
 	function poItemDuplicate(index: number): boolean {
 		const cur = poForm.items[index];
@@ -3372,7 +3381,7 @@
 	// ── Modal tạo PO ──
 	function openPOModal() {
 		poEditMode = 'create'; // B47 (m19661)
-		poForm = { poCode: '', supplierId: '', branchId: '', expectedAt: '', items: [] };
+		poForm = { poCode: "QN-" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 5).toUpperCase(), supplierId: '', branchId: '', expectedAt: '', items: [] };
 		poError = undefined;
 		poModalDisplay = true;
 		// markClean SAU khi modal render 1 frame — baseline snapshot poForm hiện tại.
@@ -3705,14 +3714,18 @@
 		}
 	}
 	// B64: mở lại select option list từ breadcrumb
-	function reopenSupplierSelect() {
-		closeGuard.attemptClose();
-		setTimeout(() => { poSupplierSelectRef?.open?.(); }, 150);
+	async function reopenSupplierSelect() {
+		const closed = closeGuard.attemptClose();
+		if (closed) {
+			await tick();
+			poSupplierSelectRef?.configs?.open?.();
+		}
 	}
-	function reopenVariantSelect(itemIndex: number) {
+	async function reopenVariantSelect(itemIndex: number) {
 		closePOProductDetail();
 		closePOVariantDetail();
-		setTimeout(() => { poVariantSelectRefs[itemIndex]?.open?.(); }, 150);
+		await tick();
+		poVariantSelectRefs[itemIndex]?.configs?.open?.();
 	}
 	async function openPOProductDetail() {
 		const productId = poVariantForm.productId;
@@ -3970,7 +3983,7 @@
 		if (poForm.items.length === 0) return pageContents.form.requireItems[lang];
 		for (const item of poForm.items) {
 			// B49 (chain B): bỏ unitCost khỏi validate (giá bỏ khỏi form).
-			if (!item.variantId || !Number.isFinite(item.quantity) || item.quantity <= 0) {
+			if (!item.variantId || item.quantity === null || item.quantity === undefined || (typeof item.quantity === 'string' && item.quantity.trim() === '') || !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0) {
 				return pageContents.form.requireItem[lang];
 			}
 		}
@@ -3983,7 +3996,11 @@
 
 	// B49 (chain B): nút Save chỉ mở dialog review — validate trước khi mở.
 	function openPOReview() {
-		if (poSubmitting || !encryptionKeys) return;
+		if (poSubmitting) return;
+		if (!encryptionKeys) {
+			poError = pageContents.states.loading[lang];
+			return;
+		}
 		const validationError = validatePOForm();
 		if (validationError) {
 			poError = validationError;
@@ -4960,12 +4977,13 @@
 								<div class="supplier-crumb-popover" role="menu">
 									{#if supplierPOCrumbOverflow >= 1}<button type="button" class="supplier-crumb-popover__item" role="menuitem" disabled={supplierSubmitting} onclick={() => { crumbMoreOpen = false; closeGuard.attemptClose(); poCloseGuard.attemptClose(); }}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
 									{#if supplierPOCrumbOverflow >= 2}<button type="button" class="supplier-crumb-popover__item" role="menuitem" disabled={supplierSubmitting} onclick={() => { crumbMoreOpen = false; closeGuard.attemptClose(); }}>{pageContents.poModal.title[lang]}</button>{/if}
+									{#if supplierPOCrumbOverflow >= 3}<button type="button" class="supplier-crumb-popover__item" role="menuitem" disabled={supplierSubmitting} onclick={() => { crumbMoreOpen = false; reopenSupplierSelect(); }}>{pageContents.poModal.selectSupplier[lang]}</button>{/if}
 								</div>
 							{/if}
 						{/if}
 						{#if !isMobile || supplierPOCrumbOverflow < 1}<button type="button" class="supplier-modal-title__label supplier-modal-title__crumb" disabled={supplierSubmitting} onclick={() => { closeGuard.attemptClose(); poCloseGuard.attemptClose(); }}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
 						{#if !isMobile || supplierPOCrumbOverflow < 2}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" disabled={supplierSubmitting} onclick={() => closeGuard.attemptClose()}>{pageContents.poModal.title[lang]}</button>{/if}
-						<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" disabled={supplierSubmitting} onclick={reopenSupplierSelect}>{pageContents.poModal.selectSupplier[lang]}</button>
+						{#if !isMobile || supplierPOCrumbOverflow < 3}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" disabled={supplierSubmitting} onclick={reopenSupplierSelect}>{pageContents.poModal.selectSupplier[lang]}</button>{/if}
 					{:else}
 						{#if isMobile && suppliersCrumbHidden}
 							<button type="button" class="supplier-modal-title__more" data-test="supplier-crumb-more" aria-label={pageContents.supplierModal.crumbMore[lang]} aria-expanded={crumbMoreOpen} disabled={supplierSubmitting} onclick={() => (crumbMoreOpen = !crumbMoreOpen)}><Icon icon={iconify['more-horiz-rounded']} size="sm" /></button>
@@ -6349,9 +6367,9 @@
 								</div>
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemQuantity[lang]}<span class="color-[var(--error)]">*</span></span>
-									<Input class="po-item-num" type="number" value={item.quantity > 0 ? String(item.quantity) : ""} disabled={poSubmitting} placeholder={pageContents.poModal.itemQuantity[lang]}
-					  events={[{ events: { input(e) { const v = Number((e as { target?: HTMLInputElement }).target?.value); item.quantity = Number.isFinite(v) && v > 0 ? v : 0; } } }]} />
-								</div>
+									<Input class="po-item-num" type="number" value={item.quantity > 0 ? String(item.quantity) : ''} disabled={poSubmitting} placeholder={pageContents.poModal.itemQuantity[lang]}
+						  events={[{ events: { focus() { item.quantity = 0; }, input(e) { const event = e as CustomEvent<{ value?: string }>; item.quantity = Number(event.detail?.value ?? 0); } } }]} />
+									</div>
 								<!-- B50 (m21047): đơn vị nhập — gợi ý từ units variant, cho gõ mới -->
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemUnit[lang]}</span>
@@ -6379,8 +6397,8 @@
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemExpectedCost[lang]}</span>
 									<Input class="po-item-num" type="number" value={item.unitCost > 0 ? String(item.unitCost) : ""} disabled={poSubmitting} placeholder={pageContents.poModal.itemExpectedCost[lang]}
-					  events={[{ events: { input(e) { const v = Number((e as { target?: HTMLInputElement }).target?.value); item.unitCost = Number.isFinite(v) && v > 0 ? v : 0; } } }]} />
-								</div>
+						  events={[{ events: { input(e) { const event = e as CustomEvent<{ value?: string }>; const v = Number(event.detail?.value ?? ''); item.unitCost = Number.isFinite(v) && v > 0 ? v : 0; } } }]} />
+									</div>
 								<!-- B49 (chain B): input unitCost ĐÃ LOẠI BỎ khỏi form (giữ trong type = 0) -->
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemLot[lang]}</span>
@@ -6718,6 +6736,9 @@
 								closePOVariantDetail();
 							}}
 						>{pageContents.poModal.title[lang]}</button>
+						{#if vdCrumbOverflow >= 3}
+							<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={() => { vdCrumbMoreOpen = false; reopenVariantSelect(poActiveVariantItemIndex); }}>{pageContents.poModal.selectVariant[lang]}</button>
+						{/if}
 					</div>
 				{/if}
 			{/if}
@@ -6734,8 +6755,10 @@
 					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
 				<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOVariantDetail}>{pageContents.poModal.title[lang]}</button>
 			{/if}
-					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
-					<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={() => reopenVariantSelect(poActiveVariantItemIndex)}>{pageContents.poModal.itemVariant[lang]}</button>
+					{#if vdCrumbOverflow < 3}
+						<span class="supplier-modal-title__name" aria-hidden="true">›</span>
+						<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={() => reopenVariantSelect(poActiveVariantItemIndex)}>{pageContents.poModal.selectVariant[lang]}</button>
+					{/if}
 					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
 					<span class="supplier-modal-title__name supplier-modal-title__name--active">{poVariantForm.displayName || pageContents.poModal.itemVariant[lang]}</span>
 				</div>
