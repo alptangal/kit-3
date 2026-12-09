@@ -347,6 +347,10 @@
 			supplier: { vi: 'Nhà cung cấp', en: 'Supplier' },
 			supplierPlaceholder: { vi: 'Chọn nhà cung cấp', en: 'Select a supplier' },
 			selectSupplier: { vi: 'Chọn nhà cung cấp', en: 'Select Supplier' },
+			suppliers: { vi: 'Nhà cung cấp', en: 'Suppliers' },
+			variants: { vi: 'Biến thể', en: 'Variants' },
+			products: { vi: 'Sản phẩm', en: 'Products' },
+			units: { vi: 'Đơn vị', en: 'Units' },
 			branch: { vi: 'Chi nhánh', en: 'Branch' },
 			branchPlaceholder: { vi: 'Chọn chi nhánh', en: 'Select a branch' },
 			expectedAt: { vi: 'Ngày dự kiến nhận', en: 'Expected at' },
@@ -1776,51 +1780,33 @@
 				.filter((s): s is SupplierRow & { _id: string } => typeof s._id === 'string')
 				.map((s) => ({ value: s._id, label: s.name ?? s._id }))
 	);
-	const poSupplierSelectCrumbs = $derived.by(() => {
-		const crumbs: Array<{ label: string; kind: 'crumb' | 'current' }> = [
-			{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
-			{ label: pageContents.poModal.title[lang], kind: 'crumb' }
-		];
-		const selected = poSupplierModalOptions.find((option) => option.value === poForm.supplierId);
-		if (selected) crumbs.push({ label: pageContents.poModal.selectSupplier[lang], kind: 'crumb' });
-		crumbs.push({
-			label: selected?.label || pageContents.poModal.selectSupplier[lang],
-			kind: 'current'
-		});
-		return crumbs;
-	});
+	const poSupplierSelectCrumbs = $derived.by(() => [
+		{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' as const },
+		{ label: pageContents.poModal.title[lang], kind: 'crumb' as const },
+		{ label: pageContents.poModal.suppliers[lang], kind: 'crumb' as const },
+		{ label: pageContents.poModal.selectSupplier[lang], kind: 'current' as const }
+	]);
 	const poBranchModalOptions = $derived(branches.map((b) => ({ value: b._id, label: b.name ?? b._id })));
 	const poVariantModalOptions = $derived(
 		variantOptions.map((v) => ({ value: v._id, label: v.sku ? `${v.sku} — ${v.displayName ?? ''}` : (v.displayName ?? v._id) }))
 	);
-	function poVariantSelectCrumbs(variantId: string): Array<{ label: string; kind: 'crumb' | 'current' }> {
-		const crumbs: Array<{ label: string; kind: 'crumb' | 'current' }> = [
-			{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
-			{ label: pageContents.poModal.title[lang], kind: 'crumb' }
-		];
-		const selected = poVariantModalOptions.find((option) => option.value === variantId);
-		if (selected) crumbs.push({ label: pageContents.poModal.selectVariant[lang], kind: 'crumb' });
-		crumbs.push({
-			label: selected?.label || pageContents.poModal.selectVariant[lang],
-			kind: 'current'
-		});
-		return crumbs;
-	}
-	function poProductSelectCrumbs(): Array<{ label: string; kind: 'crumb' | 'current' }> {
-		const crumbs: Array<{ label: string; kind: 'crumb' | 'current' }> = [
+	function poVariantSelectCrumbs(): Array<{ label: string; kind: 'crumb' | 'current' }> {
+		return [
 			{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
 			{ label: pageContents.poModal.title[lang], kind: 'crumb' },
-			{ label: pageContents.poModal.selectVariant[lang], kind: 'crumb' },
-			{ label: poVariantForm.displayName || pageContents.poModal.selectVariant[lang], kind: 'crumb' }
+			{ label: pageContents.poModal.variants[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.selectVariant[lang], kind: 'current' }
 		];
-		const selected = quickCreateProductOptions.find((option) => option.value === poVariantForm.productId)
-			?? quickCreateProducts.filter((product) => product._id === poVariantForm.productId).map((product) => ({ value: product._id as string, label: product.name || product._id as string }))[0];
-		if (selected) crumbs.push({ label: pageContents.poModal.selectProduct[lang], kind: 'crumb' });
-		crumbs.push({
-			label: selected?.label || pageContents.poModal.selectProduct[lang],
-			kind: 'current'
-		});
-		return crumbs;
+	}
+	function poProductSelectCrumbs(): Array<{ label: string; kind: 'crumb' | 'current' }> {
+		return [
+			{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.title[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.variants[lang], kind: 'crumb' },
+			{ label: poVariantForm.displayName || pageContents.poModal.variants[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.products[lang], kind: 'crumb' },
+			{ label: pageContents.poModal.selectProduct[lang], kind: 'current' }
+		];
 	}
 	// B49 (chain B): item CUỐI hợp lệ mới cho phép "Thêm dòng" (list rỗng → enabled).
 	const lastPoItemValid = $derived.by(() => {
@@ -1934,8 +1920,10 @@
 	// B64: track item index + select refs để mở lại option list từ breadcrumb
 	let poActiveVariantItemIndex = $state(0);
 	let poSupplierSelectRef = $state<any>(undefined);
+	let poProductSelectRef = $state<any>(undefined);
 	let poVariantSelectRefs = $state<any[]>([]);
 	let poUnitSelectRefs = $state<any[]>([]);
+	let poUnitSelectIndex = $state(-1);
 	let poProductCategorySelectRef = $state<any>();
 	let poProductBrandSelectRef = $state<any>();
 	// B60: trạng thái của variant dùng chung 4 status variants page.
@@ -2119,15 +2107,13 @@
 		const newValues = raw.split(',').map((v) => v.trim()).filter(Boolean);
 		poProductDetailForm.variantAttributes = { ...poProductDetailForm.variantAttributes, [attrName]: newValues };
 	}
-	function poUnitSelectCrumbs(index: number): Array<{ label: string; kind: 'crumb' | 'current' }> {
-		const variantId = poForm.items[index]?.variantId ?? '';
-		const variantName = variantOptions.find((v) => v._id === variantId);
+	function poUnitSelectCrumbs(): Array<{ label: string; kind: 'crumb' | 'current' }> {
+		const selectedName = poForm.items[poUnitSelectIndex]?.unitName?.trim();
 		return [
 			{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
 			{ label: pageContents.poModal.title[lang], kind: 'crumb' },
-			{ label: pageContents.poModal.itemVariant[lang], kind: 'crumb' },
-			{ label: variantName?.displayName || variantName?.sku || pageContents.poModal.itemVariant[lang], kind: 'crumb' },
-			{ label: pageContents.poModal.selectUnit[lang], kind: 'current' }
+			{ label: pageContents.poModal.units[lang], kind: 'crumb' },
+			{ label: selectedName || pageContents.poModal.selectUnit[lang], kind: 'current' }
 		];
 	}
 	function openPOUnitCreate(index: number, value: string) {
@@ -3598,6 +3584,13 @@
 					status: String(detail?.status ?? 'active')
 				};
 				poVariantErrors = {};
+				const variantIndex = variantOptions.findIndex((variant) => variant._id === variantDetailId);
+				if (variantIndex >= 0 && detail) {
+					variantOptions[variantIndex] = {
+						...variantOptions[variantIndex],
+						units: ((detail.units ?? []) as VariantOption['units']) ?? []
+					};
+				}
 				if (poVariantForm.productId && !quickCreateProducts.some((product) => product._id === poVariantForm.productId)) {
 					const productResponse = await encryption.fetchSecure('/api/admin/products/detail', { method: 'POST', body: { documentKey: poVariantForm.productId } }, encryptionKeys);
 					if (productResponse.ok && productResponse.data) {
@@ -3704,9 +3697,11 @@
 	}
 	function openSelectDetail(kind: 'supplier' | 'variant', value: string, itemIndex?: number) {
 		if (kind === 'supplier') {
+			if (!value) return;
 			const row = suppliers.find((s) => s._id === value);
 			if (row) openSupplierEditModal(row as unknown as Record<string, unknown>);
 		} else {
+			if (!value) return;
 			variantDetailId = value;
 			poActiveVariantItemIndex = itemIndex ?? 0;
 			variantDetailDisplay = true;
@@ -3715,17 +3710,25 @@
 	}
 	// B64: mở lại select option list từ breadcrumb
 	async function reopenSupplierSelect() {
-		const closed = closeGuard.attemptClose();
-		if (closed) {
-			await tick();
-			poSupplierSelectRef?.configs?.open?.();
-		}
+		supplierModalDisplay = false;
+		await tick();
+		poSupplierSelectRef?.configs?.open?.();
 	}
 	async function reopenVariantSelect(itemIndex: number) {
 		closePOProductDetail();
 		closePOVariantDetail();
 		await tick();
 		poVariantSelectRefs[itemIndex]?.configs?.open?.();
+	}
+	async function reopenProductSelect() {
+		closePOProductDetail();
+		await tick();
+		poProductSelectRef?.configs?.open?.();
+	}
+	async function reopenUnitSelect(itemIndex: number) {
+		poUnitSelectIndex = itemIndex;
+		await tick();
+		poUnitSelectRefs[itemIndex]?.configs?.open?.();
 	}
 	async function openPOProductDetail() {
 		const productId = poVariantForm.productId;
@@ -3781,10 +3784,10 @@
 		return [
 			{ label: pageContents.poModal.rootCrumb[lang], kind: 'crumb' },
 			{ label: pageContents.poModal.title[lang], kind: 'crumb' },
-			{ label: pageContents.poModal.selectVariant[lang], kind: 'crumb' },
-			{ label: poVariantForm.displayName || pageContents.poModal.selectVariant[lang], kind: 'crumb' },
-			...(selected ? [{ label: pageContents.poModal.selectProduct[lang], kind: 'crumb' as const }] : []),
-			{ label: poProductDetailName || pageContents.poModal.vfProductName[lang], kind: 'crumb' as const },
+			{ label: pageContents.poModal.variants[lang], kind: 'crumb' },
+			{ label: poVariantForm.displayName || pageContents.poModal.variants[lang], kind: 'crumb' },
+			...(selected ? [{ label: pageContents.poModal.products[lang], kind: 'crumb' as const }] : []),
+			{ label: poProductDetailName || pageContents.poModal.selectProduct[lang], kind: 'crumb' as const },
 			{ label: kind === 'category' ? pageContents.poModal.selectCategory[lang] : pageContents.poModal.selectBrand[lang], kind: 'current' as const }
 		];
 	}
@@ -4977,13 +4980,13 @@
 								<div class="supplier-crumb-popover" role="menu">
 									{#if supplierPOCrumbOverflow >= 1}<button type="button" class="supplier-crumb-popover__item" role="menuitem" disabled={supplierSubmitting} onclick={() => { crumbMoreOpen = false; closeGuard.attemptClose(); poCloseGuard.attemptClose(); }}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
 									{#if supplierPOCrumbOverflow >= 2}<button type="button" class="supplier-crumb-popover__item" role="menuitem" disabled={supplierSubmitting} onclick={() => { crumbMoreOpen = false; closeGuard.attemptClose(); }}>{pageContents.poModal.title[lang]}</button>{/if}
-									{#if supplierPOCrumbOverflow >= 3}<button type="button" class="supplier-crumb-popover__item" role="menuitem" disabled={supplierSubmitting} onclick={() => { crumbMoreOpen = false; reopenSupplierSelect(); }}>{pageContents.poModal.selectSupplier[lang]}</button>{/if}
+									{#if supplierPOCrumbOverflow >= 3}<button type="button" class="supplier-crumb-popover__item" role="menuitem" disabled={supplierSubmitting} onclick={() => { crumbMoreOpen = false; reopenSupplierSelect(); }}>{pageContents.poModal.suppliers[lang]}</button>{/if}
 								</div>
 							{/if}
 						{/if}
 						{#if !isMobile || supplierPOCrumbOverflow < 1}<button type="button" class="supplier-modal-title__label supplier-modal-title__crumb" disabled={supplierSubmitting} onclick={() => { closeGuard.attemptClose(); poCloseGuard.attemptClose(); }}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
 						{#if !isMobile || supplierPOCrumbOverflow < 2}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" disabled={supplierSubmitting} onclick={() => closeGuard.attemptClose()}>{pageContents.poModal.title[lang]}</button>{/if}
-						{#if !isMobile || supplierPOCrumbOverflow < 3}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" disabled={supplierSubmitting} onclick={reopenSupplierSelect}>{pageContents.poModal.selectSupplier[lang]}</button>{/if}
+						{#if !isMobile || supplierPOCrumbOverflow < 3}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" disabled={supplierSubmitting} onclick={reopenSupplierSelect}>{pageContents.poModal.suppliers[lang]}</button>{/if}
 					{:else}
 						{#if isMobile && suppliersCrumbHidden}
 							<button type="button" class="supplier-modal-title__more" data-test="supplier-crumb-more" aria-label={pageContents.supplierModal.crumbMore[lang]} aria-expanded={crumbMoreOpen} disabled={supplierSubmitting} onclick={() => (crumbMoreOpen = !crumbMoreOpen)}><Icon icon={iconify['more-horiz-rounded']} size="sm" /></button>
@@ -6293,12 +6296,13 @@
 								fullscreenCrumbs={poSupplierSelectCrumbs}
 								fullscreenCrumbTap={(i) => {
 									if (i === 0) poCloseGuard.attemptClose();
+									if (i === 2 && poForm.supplierId) void reopenSupplierSelect();
 									// nấc 1 (PO modal title) chỉ hiển thị — không hành động.
 								}}
 								allowCreate
 								createOptionLabel={pageContents.poModal.createNew[lang]}
 								onOptionCreate={(value) => openQuickCreate('supplier', value, 'supplier')}
-								onTriggerDetail={() => openSelectDetail('supplier', poForm.supplierId)}
+								onTriggerDetail={() => { if (poForm.supplierId) openSelectDetail('supplier', poForm.supplierId); }}
 							/>
 						</div>
 						<div class="form-field" data-field="po-branch">
@@ -6348,15 +6352,16 @@
 										clearable
 										placeholder={pageContents.poModal.itemVariantPlaceholder[lang]}
 										disabled={poSubmitting}
-												fullscreen={isMobile}
-										fullscreenCrumbs={poVariantSelectCrumbs(item.variantId)}
+										fullscreen={isMobile}
+										fullscreenCrumbs={poVariantSelectCrumbs()}
 										fullscreenCrumbTap={(i) => {
 											if (i === 0) poCloseGuard.attemptClose();
+											if (i === 2 && item.variantId) void reopenVariantSelect(index);
 										}}
-												allowCreate
+										allowCreate
 										createOptionLabel={pageContents.poModal.createNew[lang]}
 										onOptionCreate={(value) => openQuickCreate('variant', value, String(index))}
-										onTriggerDetail={() => openSelectDetail('variant', item.variantId, index)}
+										onTriggerDetail={() => { if (item.variantId) openSelectDetail('variant', item.variantId, index); }}
 									onValueChange={() => {
 										// B50 (m21047): chọn variant → fill giá nhập dự kiến + hệ số đơn vị đầu tiên
 										const v = variantOptions.find((vv) => vv._id === item.variantId);
@@ -6384,13 +6389,15 @@
 										createOptionLabel={pageContents.poModal.createNew[lang]}
 										onOptionCreate={(value) => openPOUnitCreate(index, value)}
 										fullscreen={isMobile}
-										fullscreenCrumbs={poUnitSelectCrumbs(index)}
+										fullscreenCrumbs={poUnitSelectCrumbs()}
 										fullscreenCrumbTap={(i) => {
 											if (i === 0) poCloseGuard.attemptClose();
+											if (i === 2) void reopenUnitSelect(index);
 										}}
 										clearable
 										placeholder={pageContents.poModal.itemUnitPlaceholder[lang]}
 										disabled={poSubmitting || !item.variantId}
+										onTriggerDetail={() => { if (item.unitName) void reopenUnitSelect(index); }}
 									/>
 								</div>
 								<!-- B50 (m21047): giá nhập dự kiến fill từ PO gần nhất — user sửa được -->
@@ -6737,7 +6744,7 @@
 							}}
 						>{pageContents.poModal.title[lang]}</button>
 						{#if vdCrumbOverflow >= 3}
-							<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={() => { vdCrumbMoreOpen = false; reopenVariantSelect(poActiveVariantItemIndex); }}>{pageContents.poModal.selectVariant[lang]}</button>
+							<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={() => { vdCrumbMoreOpen = false; reopenVariantSelect(poActiveVariantItemIndex); }}>{pageContents.poModal.variants[lang]}</button>
 						{/if}
 					</div>
 				{/if}
@@ -6757,10 +6764,10 @@
 			{/if}
 					{#if vdCrumbOverflow < 3}
 						<span class="supplier-modal-title__name" aria-hidden="true">›</span>
-						<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={() => reopenVariantSelect(poActiveVariantItemIndex)}>{pageContents.poModal.selectVariant[lang]}</button>
+						<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={() => reopenVariantSelect(poActiveVariantItemIndex)}>{pageContents.poModal.variants[lang]}</button>
 					{/if}
 					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
-					<span class="supplier-modal-title__name supplier-modal-title__name--active">{poVariantForm.displayName || pageContents.poModal.itemVariant[lang]}</span>
+					<span class="supplier-modal-title__name supplier-modal-title__name--active">{poVariantForm.displayName || pageContents.poModal.selectVariant[lang]}</span>
 				</div>
 			</Modal.Container.Header>
 			<Modal.Container.Body>
@@ -6772,6 +6779,7 @@
 					<Label>{pageContents.poModal.vfProduct[lang]}</Label>
 					<Select
 						class="modal-filter-select"
+						bind:this={poProductSelectRef}
 						bind:value={poVariantForm.productId}
 						options={quickCreateProductOptions}
 						searchable
@@ -6782,9 +6790,10 @@
 						fullscreenCrumbTap={(i) => {
 							if (i === 0) closePOEntityChain();
 							if (i === 2 || i === 3) reopenVariantSelect(poActiveVariantItemIndex);
+							if (i === 4 && poVariantForm.productId) void reopenProductSelect();
 						}}
 						disabled={variantDetailBusy}
-						onTriggerDetail={() => void openPOProductDetail()}
+						onTriggerDetail={() => { if (poVariantForm.productId) void openPOProductDetail(); }}
 					/>
 					{#if poVariantErrors.productId}<span class="field-error" role="alert">{poVariantErrors.productId}</span>{/if}
 				</TextField>
@@ -6915,16 +6924,16 @@
 									<div class="supplier-crumb-popover" role="menu">
 										{#if pdCrumbOverflow >= 1}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={closePOEntityChain}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
 										{#if pdCrumbOverflow >= 2}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={closePOEntityDetails}>{pageContents.poModal.title[lang]}</button>{/if}
-										{#if pdCrumbOverflow >= 3}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={() => reopenVariantSelect(poActiveVariantItemIndex)}>{pageContents.poModal.selectVariant[lang]}</button>{/if}
+										{#if pdCrumbOverflow >= 3}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={() => reopenVariantSelect(poActiveVariantItemIndex)}>{pageContents.poModal.variants[lang]}</button>{/if}
 									</div>
 								{/if}
 						{/if}
 						{#if pdCrumbOverflow < 1}<button type="button" class="supplier-modal-title__label supplier-modal-title__crumb" onclick={closePOEntityChain}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
 						{#if pdCrumbOverflow < 2}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOEntityDetails}>{pageContents.poModal.title[lang]}</button>{/if}
-						{#if pdCrumbOverflow < 3}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={() => reopenVariantSelect(poActiveVariantItemIndex)}>{pageContents.poModal.selectVariant[lang]}</button>{/if}
+						{#if pdCrumbOverflow < 3}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={() => reopenVariantSelect(poActiveVariantItemIndex)}>{pageContents.poModal.variants[lang]}</button>{/if}
 						<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name">{poVariantForm.displayName.trim() || poVariantForm.sku.trim() || pageContents.poModal.itemVariant[lang]}</span>
-					<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name">{pageContents.poModal.selectProduct[lang]}</span>
-					<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name supplier-modal-title__name--active">{poProductDetailName || pageContents.poModal.vfProduct[lang]}</span>
+					<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={() => void reopenProductSelect()}>{pageContents.poModal.products[lang]}</button>
+					<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name supplier-modal-title__name--active">{poProductDetailName || pageContents.poModal.selectProduct[lang]}</span>
 					</div>
 				</Modal.Container.Header>
 				<Modal.Container.Body>
