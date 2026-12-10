@@ -1513,6 +1513,8 @@
 		void variantDetailDisplay;
 		void poProductDetailDisplay;
 		void poProductDetailName;
+		void poVariantForm.displayName;
+		void poVariantForm.sku;
 		void poShareDisplay;
 		void quickCreateDisplay;
 		void statusRow?.poCode;
@@ -2169,7 +2171,14 @@
 			poUnitCreateDisplay = false;
 			poUnitCreateIndex = -1;
 			poUnitCreatePrevious = null;
-			await loadVariantOptions();
+			// Cập nhật cache ngay để reopen Unit thấy lựa chọn mới; detail xác nhận dữ liệu đã lưu.
+			const savedUnits = [...units, { name, factor: 1, price: null }];
+			const variantIndex = variantOptions.findIndex((variant) => variant._id === item.variantId);
+			if (variantIndex >= 0) variantOptions[variantIndex] = {
+				...variantOptions[variantIndex],
+				units: savedUnits
+			};
+			await syncPOVariantUnits(item.variantId);
 		} catch (error) {
 			poUnitCreateError = pageContents.poModal.unitCreateFailed[lang];
 			if (import.meta.env.DEV) console.error('[admin/suppliers] unit create failed:', error);
@@ -3714,6 +3723,19 @@
 		await tick();
 		poSupplierSelectRef?.configs?.open?.();
 	}
+	async function syncPOVariantUnits(variantId: string) {
+		if (!encryptionKeys || !variantId) return;
+		try {
+			const response = await encryption.fetchSecure('/api/admin/variants/detail', { method: 'POST', body: { documentKey: variantId } }, encryptionKeys);
+			if (!response.ok || !response.data) return;
+			const detail = response.data as Record<string, unknown>;
+			const units = ((detail.units ?? []) as VariantOption['units']) ?? [];
+			const index = variantOptions.findIndex((variant) => variant._id === variantId);
+			if (index >= 0) variantOptions[index] = { ...variantOptions[index], units };
+		} catch (error) {
+			if (import.meta.env.DEV) console.error('[admin/suppliers] load variant units failed:', error);
+		}
+	}
 	async function reopenVariantSelect(itemIndex: number) {
 		closePOProductDetail();
 		closePOVariantDetail();
@@ -3727,8 +3749,11 @@
 	}
 	async function reopenUnitSelect(itemIndex: number) {
 		poUnitSelectIndex = itemIndex;
+		const variantId = poForm.items[itemIndex]?.variantId;
+		const loadingUnits = variantId ? syncPOVariantUnits(variantId) : undefined;
 		await tick();
 		poUnitSelectRefs[itemIndex]?.configs?.open?.();
+		await loadingUnits;
 	}
 	async function openPOProductDetail() {
 		const productId = poVariantForm.productId;
@@ -6367,6 +6392,7 @@
 										const v = variantOptions.find((vv) => vv._id === item.variantId);
 										item.unitCost = v?.lastPurchaseCost ?? 0;
 										item.unitFactor = v?.units?.[0]?.factor ?? undefined;
+										void syncPOVariantUnits(item.variantId);
 									}}
 									/>
 								</div>
@@ -6925,14 +6951,16 @@
 										{#if pdCrumbOverflow >= 1}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={closePOEntityChain}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
 										{#if pdCrumbOverflow >= 2}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={closePOEntityDetails}>{pageContents.poModal.title[lang]}</button>{/if}
 										{#if pdCrumbOverflow >= 3}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={() => reopenVariantSelect(poActiveVariantItemIndex)}>{pageContents.poModal.variants[lang]}</button>{/if}
+										{#if pdCrumbOverflow >= 4}<span class="supplier-crumb-popover__item">{poVariantForm.displayName.trim() || poVariantForm.sku.trim() || pageContents.poModal.selectVariant[lang]}</span>{/if}
+										{#if pdCrumbOverflow >= 5}<button type="button" class="supplier-crumb-popover__item" role="menuitem" onclick={() => { pdCrumbMoreOpen = false; void reopenProductSelect(); }}>{pageContents.poModal.products[lang]}</button>{/if}
 									</div>
 								{/if}
 						{/if}
 						{#if pdCrumbOverflow < 1}<button type="button" class="supplier-modal-title__label supplier-modal-title__crumb" onclick={closePOEntityChain}>{pageContents.poModal.rootCrumb[lang]}</button>{/if}
 						{#if pdCrumbOverflow < 2}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={closePOEntityDetails}>{pageContents.poModal.title[lang]}</button>{/if}
 						{#if pdCrumbOverflow < 3}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={() => reopenVariantSelect(poActiveVariantItemIndex)}>{pageContents.poModal.variants[lang]}</button>{/if}
-						<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name">{poVariantForm.displayName.trim() || poVariantForm.sku.trim() || pageContents.poModal.itemVariant[lang]}</span>
-					<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={() => void reopenProductSelect()}>{pageContents.poModal.products[lang]}</button>
+						{#if pdCrumbOverflow < 4}<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name">{poVariantForm.displayName.trim() || poVariantForm.sku.trim() || pageContents.poModal.selectVariant[lang]}</span>{/if}
+						{#if pdCrumbOverflow < 5}<span class="supplier-modal-title__name" aria-hidden="true">›</span><button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" onclick={() => void reopenProductSelect()}>{pageContents.poModal.products[lang]}</button>{/if}
 					<span class="supplier-modal-title__name" aria-hidden="true">›</span><span class="supplier-modal-title__name supplier-modal-title__name--active">{poProductDetailName || pageContents.poModal.selectProduct[lang]}</span>
 					</div>
 				</Modal.Container.Header>
@@ -8221,19 +8249,33 @@
 		z-index: 1;
 		min-width: 1.75rem;
 		min-height: 1.75rem;
-		border: 0;
+		border: 1px solid transparent;
 		border-radius: 0.375rem;
 		background: transparent;
-		color: var(--muted-foreground);
+		color: var(--error, #dc2626);
 		font-size: 0.875rem;
 		cursor: pointer;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 
-		&:hover {
-			background: var(--error, #dc2626);
-			color: #fff;
+		&:hover:not(:disabled) {
+			background: color-mix(in oklab, var(--error) 10%, transparent);
+			color: var(--error);
+			border-color: var(--error);
+		}
+
+		&:disabled {
+			opacity: 0.5;
+			cursor: not-allowed;
+		}
+
+		@media (pointer: coarse) {
+			&::after {
+				content: '';
+				position: absolute;
+				inset: -0.5rem;
+			}
 		}
 	}
 
