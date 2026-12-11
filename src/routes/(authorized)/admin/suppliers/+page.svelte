@@ -423,6 +423,9 @@
 		unitCreateRequired: { vi: 'Vui lòng nhập tên đơn vị', en: 'Unit name is required' },
 		unitCreateDuplicate: { vi: 'Đơn vị đã tồn tại', en: 'Unit already exists' },
 		unitCreateFailed: { vi: 'Không tạo được đơn vị', en: 'Could not create unit' },
+		unitLoadFailed: { vi: 'Không tải được đơn vị. Đóng và mở lại để thử lại.', en: 'Could not load units. Close and reopen to retry.' },
+		loadingUnits: { vi: 'Đang tải đơn vị…', en: 'Loading units…' },
+		reviewShareFailed: { vi: 'Không tạo được ảnh để chia sẻ. Vui lòng thử lại.', en: 'Could not create the image to share. Please try again.' },
 		selectCategory: { vi: 'Chọn danh mục', en: 'Select category' },
 		selectBrand: { vi: 'Chọn thương hiệu', en: 'Select brand' },
 		createCategory: { vi: 'Tạo danh mục', en: 'Create category' },
@@ -754,6 +757,11 @@
 
 	let branches = $state<BranchOption[]>([]);
 	let variantOptions = $state<VariantOption[]>([]);
+	// Units là dữ liệu detail, không phụ thuộc response list có thể thiếu/cũ.
+	let poVariantUnitsById = $state<Record<string, NonNullable<VariantOption['units']>>>({});
+	let poVariantUnitsLoading = $state<Record<string, boolean>>({});
+	let poVariantUnitsError = $state<Record<string, boolean>>({});
+	let poVariantUnitsSequence = new Map<string, number>();
 
 	// Options Select filter PO (bắt buộc value string — lọc row thiếu _id)
 	const poBranchOptions = $derived(branches.map((b) => ({ value: b._id, label: b.name ?? b._id })));
@@ -1097,9 +1105,6 @@
 	let vdCrumbNavEl = $state<HTMLElement | null>(null);
 	let vdCrumbOverflow = $state(0);
 	let vdCrumbMoreOpen = $state(false);
-	let shCrumbNavEl = $state<HTMLElement | null>(null);
-	let shCrumbOverflow = $state(0);
-	let shCrumbMoreOpen = $state(false);
 	async function measureTitleCrumbs(
 		nav: HTMLElement | null,
 		onlyMobile: boolean,
@@ -1515,7 +1520,6 @@
 		void poProductDetailName;
 		void poVariantForm.displayName;
 		void poVariantForm.sku;
-		void poShareDisplay;
 		void quickCreateDisplay;
 		void statusRow?.poCode;
 		void poShareData?.poCode;
@@ -1530,13 +1534,12 @@
 				[qcCrumbNavEl, () => qcCrumbOverflow, (v) => (qcCrumbOverflow = v)],
 				[vdCrumbNavEl, () => vdCrumbOverflow, (v) => (vdCrumbOverflow = v)],
 				[pdCrumbNavEl, () => pdCrumbOverflow, (v) => (pdCrumbOverflow = v)],
-				[shCrumbNavEl, () => shCrumbOverflow, (v) => (shCrumbOverflow = v)],
 			];
 			for (const [nav, get, set] of jobs) void measureTitleCrumbs(nav, !isMobile, get, set);
 		};
 		const raf = requestAnimationFrame(measureAll);
 		const ro = new ResizeObserver(() => requestAnimationFrame(measureAll));
-		for (const nav of [poCrumbNavEl, stCrumbNavEl, rvCrumbNavEl, qcCrumbNavEl, vdCrumbNavEl, pdCrumbNavEl, shCrumbNavEl]) {
+		for (const nav of [poCrumbNavEl, stCrumbNavEl, rvCrumbNavEl, qcCrumbNavEl, vdCrumbNavEl, pdCrumbNavEl]) {
 			if (nav) ro.observe(nav);
 		}
 		return () => {
@@ -1548,7 +1551,7 @@
 	// B51 (m24556): outside-click đóng popover breadcrumb modal PO (mousedown —
 	// nút form stopPropagation click, Batch 18 review P3).
 	$effect(() => {
-		if (!poCrumbMoreOpen && !stCrumbMoreOpen && !rvCrumbMoreOpen && !qcCrumbMoreOpen && !vdCrumbMoreOpen && !pdCrumbMoreOpen && !shCrumbMoreOpen) return;
+		if (!poCrumbMoreOpen && !stCrumbMoreOpen && !rvCrumbMoreOpen && !qcCrumbMoreOpen && !vdCrumbMoreOpen && !pdCrumbMoreOpen) return;
 		const onDocClick = (e: MouseEvent) => {
 			const t = e.target as Node | null;
 			if (poCrumbMoreOpen && poCrumbNavEl && t && poCrumbNavEl.contains(t)) return;
@@ -1557,14 +1560,12 @@
 			if (qcCrumbMoreOpen && qcCrumbNavEl && t && qcCrumbNavEl.contains(t)) return;
 			if (vdCrumbMoreOpen && vdCrumbNavEl && t && vdCrumbNavEl.contains(t)) return;
 			if (pdCrumbMoreOpen && pdCrumbNavEl && t && pdCrumbNavEl.contains(t)) return;
-			if (shCrumbMoreOpen && shCrumbNavEl && t && shCrumbNavEl.contains(t)) return;
 			poCrumbMoreOpen = false;
 			stCrumbMoreOpen = false;
 			rvCrumbMoreOpen = false;
 			qcCrumbMoreOpen = false;
 			vdCrumbMoreOpen = false;
 			pdCrumbMoreOpen = false;
-			shCrumbMoreOpen = false;
 		};
 		document.addEventListener('mousedown', onDocClick);
 		return () => document.removeEventListener('mousedown', onDocClick);
@@ -1612,10 +1613,6 @@
 		if (!poProductDetailDisplay) {
 			pdCrumbOverflow = 0;
 			pdCrumbMoreOpen = false;
-		}
-		if (!poShareDisplay) {
-			shCrumbOverflow = 0;
-			shCrumbMoreOpen = false;
 		}
 		// B38: cả 2 modal con đã đóng → gỡ ?modal= khỏi URL (param chỉ hợp
 		// khi modal đang mở). historyParam chặn replaceState mỗi lần effect chạy.
@@ -1828,8 +1825,7 @@
 
 	// ── B49 (chain B): review trước submit ──
 	let poReviewDisplay = $state(false);
-	// ── B49 (chain B): share ảnh sau khi tạo PO thành công ──
-	let poShareDisplay = $state(false);
+	let poReviewError = $state<string | undefined>(undefined);
 	let poShareData = $state<null | { poCode: string; supplierLabel: string; branchLabel: string; expectedAt: string; totalCost: number; items: { label: string; quantity: number }[] }>(null); // B52 (m25115) totalCost
 	let poShareBusy = $state(false);
 	// ── B49 (chain B): quick-create từ Select (supplier/branch/variant) ──
@@ -2142,43 +2138,45 @@
 	}
 	async function submitPOUnitCreate() {
 		const name = poUnitCreateName.trim();
-		const item = poForm.items[poUnitCreateIndex];
-		if (!name || !item?.variantId || !encryptionKeys || poUnitCreateBusy) {
+		const itemIndex = poUnitCreateIndex;
+		const item = poForm.items[itemIndex];
+		const targetVariantId = item?.variantId;
+		if (!name || !targetVariantId || !encryptionKeys || poUnitCreateBusy) {
 			poUnitCreateError = pageContents.poModal.unitCreateRequired[lang];
 			return;
 		}
 		poUnitCreateBusy = true;
 		poUnitCreateError = '';
 		try {
-			const detailResponse = await encryption.fetchSecure('/api/admin/variants/detail', { method: 'POST', body: { documentKey: item.variantId } }, encryptionKeys);
+			const detailResponse = await encryption.fetchSecure('/api/admin/variants/detail', { method: 'POST', body: { documentKey: targetVariantId } }, encryptionKeys);
 			if (!detailResponse.ok) throw new Error('variant detail failed');
 			const detail = (detailResponse.data ?? {}) as Record<string, unknown>;
-			const units = ((detail.units ?? []) as Array<{ name: string; factor: number; price?: number | null }>);
+			const units = normalizePOVariantUnits(detail.units);
 			if (units.some((unit) => unit.name.toLowerCase() === name.toLowerCase())) {
 				poUnitCreateError = pageContents.poModal.unitCreateDuplicate[lang];
 				return;
 			}
 			const response = await encryption.fetchSecure('/api/admin/variants/update', {
 				method: 'POST',
-				body: { documentKey: item.variantId, units: [...units, { name, factor: 1, price: null }] }
+				body: { documentKey: targetVariantId, units: [...units, { name, factor: 1, price: null }] }
 			}, encryptionKeys);
 			if (!response.ok) {
 				poUnitCreateError = resolveServerMessage(response.message, lang, pageContents.poModal.unitCreateFailed);
 				return;
 			}
-			item.unitName = name;
-			item.unitFactor = 1;
+			const savedUnits = [...units, { name, factor: 1, price: null }];
+			cachePOVariantUnits(targetVariantId, savedUnits);
+			if (poForm.items[itemIndex]?.variantId === targetVariantId) {
+				poForm.items[itemIndex].unitName = name;
+				poForm.items[itemIndex].unitFactor = 1;
+			}
 			poUnitCreateDisplay = false;
 			poUnitCreateIndex = -1;
 			poUnitCreatePrevious = null;
-			// Cập nhật cache ngay để reopen Unit thấy lựa chọn mới; detail xác nhận dữ liệu đã lưu.
-			const savedUnits = [...units, { name, factor: 1, price: null }];
-			const variantIndex = variantOptions.findIndex((variant) => variant._id === item.variantId);
-			if (variantIndex >= 0) variantOptions[variantIndex] = {
-				...variantOptions[variantIndex],
-				units: savedUnits
-			};
-			await syncPOVariantUnits(item.variantId);
+			const confirmedUnits = await syncPOVariantUnits(targetVariantId, true);
+			if (poVariantUnitsError[targetVariantId] || !confirmedUnits?.some((unit) => unit.name === name)) {
+				poUnitCreateError = pageContents.poModal.unitLoadFailed[lang];
+			}
 		} catch (error) {
 			poUnitCreateError = pageContents.poModal.unitCreateFailed[lang];
 			if (import.meta.env.DEV) console.error('[admin/suppliers] unit create failed:', error);
@@ -3593,13 +3591,7 @@
 					status: String(detail?.status ?? 'active')
 				};
 				poVariantErrors = {};
-				const variantIndex = variantOptions.findIndex((variant) => variant._id === variantDetailId);
-				if (variantIndex >= 0 && detail) {
-					variantOptions[variantIndex] = {
-						...variantOptions[variantIndex],
-						units: ((detail.units ?? []) as VariantOption['units']) ?? []
-					};
-				}
+				if (detail) cachePOVariantUnits(variantDetailId, detail.units);
 				if (poVariantForm.productId && !quickCreateProducts.some((product) => product._id === poVariantForm.productId)) {
 					const productResponse = await encryption.fetchSecure('/api/admin/products/detail', { method: 'POST', body: { documentKey: poVariantForm.productId } }, encryptionKeys);
 					if (productResponse.ok && productResponse.data) {
@@ -3692,6 +3684,7 @@
 			);
 			if (response.ok) {
 				showToast(pageContents.toasts.poVariantUpdated[lang], "success");
+				cachePOVariantUnits(String(poVariantTarget._id), payload.units);
 				variantDetailDisplay = false;
 				await loadVariantOptions();
 			} else {
@@ -3723,18 +3716,82 @@
 		await tick();
 		poSupplierSelectRef?.configs?.open?.();
 	}
-	async function syncPOVariantUnits(variantId: string) {
-		if (!encryptionKeys || !variantId) return;
+	function normalizePOVariantUnits(value: unknown): NonNullable<VariantOption['units']> {
+		if (!Array.isArray(value)) return [];
+		const seen = new Set<string>();
+		return value.flatMap((raw) => {
+			if (!raw || typeof raw !== 'object') return [];
+			const unit = raw as { name?: unknown; factor?: unknown; price?: unknown };
+			const name = typeof unit.name === 'string' ? unit.name.trim() : '';
+			if (!name || seen.has(name.toLocaleLowerCase())) return [];
+			seen.add(name.toLocaleLowerCase());
+			const factor = Number(unit.factor);
+			return [{ name, factor: Number.isFinite(factor) && factor > 0 ? factor : 1, price: typeof unit.price === 'number' ? unit.price : null }];
+		});
+	}
+	function cachePOVariantUnits(variantId: string, value: unknown, expectedSequence?: number) {
+		if (expectedSequence === undefined) {
+			// Dữ liệu vừa đọc/lưu trực tiếp là nguồn mới nhất: vô hiệu mọi request detail cũ.
+			poVariantUnitsSequence.set(variantId, (poVariantUnitsSequence.get(variantId) ?? 0) + 1);
+		} else if (poVariantUnitsSequence.get(variantId) !== expectedSequence) {
+			return null;
+		}
+		const units = normalizePOVariantUnits(value);
+		poVariantUnitsById = { ...poVariantUnitsById, [variantId]: units };
+		poVariantUnitsError = { ...poVariantUnitsError, [variantId]: false };
+		if (expectedSequence === undefined) poVariantUnitsLoading = { ...poVariantUnitsLoading, [variantId]: false };
+		const index = variantOptions.findIndex((variant) => variant._id === variantId);
+		if (index >= 0) variantOptions[index] = { ...variantOptions[index], units };
+		return units;
+	}
+	function poUnitOptions(variantId: string) {
+		return (poVariantUnitsById[variantId] ?? []).map((unit) => ({ value: unit.name, label: unit.name }));
+	}
+	async function syncPOVariantUnits(variantId: string, force = true) {
+		if (!encryptionKeys || !variantId) return null;
+		if (!force && poVariantUnitsById[variantId] && !poVariantUnitsError[variantId]) return poVariantUnitsById[variantId];
+		const sequence = (poVariantUnitsSequence.get(variantId) ?? 0) + 1;
+		poVariantUnitsSequence.set(variantId, sequence);
+		poVariantUnitsLoading = { ...poVariantUnitsLoading, [variantId]: true };
 		try {
 			const response = await encryption.fetchSecure('/api/admin/variants/detail', { method: 'POST', body: { documentKey: variantId } }, encryptionKeys);
-			if (!response.ok || !response.data) return;
-			const detail = response.data as Record<string, unknown>;
-			const units = ((detail.units ?? []) as VariantOption['units']) ?? [];
-			const index = variantOptions.findIndex((variant) => variant._id === variantId);
-			if (index >= 0) variantOptions[index] = { ...variantOptions[index], units };
+			if (!response.ok || !response.data) throw new Error('variant detail failed');
+			const units = normalizePOVariantUnits((response.data as Record<string, unknown>).units);
+			// null = response đã lạc hậu: không được cập nhật cache lẫn lựa chọn của item.
+			return cachePOVariantUnits(variantId, units, sequence);
 		} catch (error) {
+			if (poVariantUnitsSequence.get(variantId) !== sequence) return null;
+			poVariantUnitsError = { ...poVariantUnitsError, [variantId]: true };
 			if (import.meta.env.DEV) console.error('[admin/suppliers] load variant units failed:', error);
+			return [];
+		} finally {
+			if (poVariantUnitsSequence.get(variantId) === sequence) poVariantUnitsLoading = { ...poVariantUnitsLoading, [variantId]: false };
 		}
+	}
+	async function loadPOUnitsForItem(itemIndex: number, force = true) {
+		const item = poForm.items[itemIndex];
+		if (!item?.variantId) return;
+		poUnitSelectIndex = itemIndex;
+		const variantId = item.variantId;
+		const units = await syncPOVariantUnits(variantId, force);
+		if (units === null) return;
+		if (poForm.items[itemIndex]?.variantId === variantId && !poVariantUnitsError[variantId]) {
+			const selected = units.find((unit) => unit.name === item.unitName) ?? units[0];
+			if (selected && (!item.unitName || !units.some((unit) => unit.name === item.unitName))) {
+				item.unitName = selected.name;
+				item.unitFactor = selected.factor;
+			}
+		}
+	}
+	async function changePOItemVariant(itemIndex: number) {
+		const item = poForm.items[itemIndex];
+		if (!item) return;
+		const variantId = item.variantId;
+		const variant = variantOptions.find((option) => option._id === variantId);
+		item.unitCost = variant?.lastPurchaseCost ?? 0;
+		item.unitName = undefined;
+		item.unitFactor = undefined;
+		if (variantId) await loadPOUnitsForItem(itemIndex, true);
 	}
 	async function reopenVariantSelect(itemIndex: number) {
 		closePOProductDetail();
@@ -3749,11 +3806,8 @@
 	}
 	async function reopenUnitSelect(itemIndex: number) {
 		poUnitSelectIndex = itemIndex;
-		const variantId = poForm.items[itemIndex]?.variantId;
-		const loadingUnits = variantId ? syncPOVariantUnits(variantId) : undefined;
 		await tick();
 		poUnitSelectRefs[itemIndex]?.configs?.open?.();
-		await loadingUnits;
 	}
 	async function openPOProductDetail() {
 		const productId = poVariantForm.productId;
@@ -3953,6 +4007,8 @@
 						variantId: (it.variantId as string) ?? '',
 						quantity: Number(it.quantity) || 1,
 						unitCost: Number(it.unitCost) || 0,
+						unitName: str(it.unitName).trim() || undefined,
+						unitFactor: Number(it.unitFactor) > 0 ? Number(it.unitFactor) : undefined,
 						lotNumber: (it.lotNumber as string) ?? undefined,
 						expiresAt: (it.expiresAt as string) ?? undefined
 					}))
@@ -3964,6 +4020,7 @@
 			poError = pageContents.toasts.requestFailed[lang];
 			if (import.meta.env.DEV) console.error('[admin/suppliers] fetch PO for edit failed:', err);
 		}
+		for (const variantId of new Set(poForm.items.map((item) => item.variantId).filter(Boolean))) void syncPOVariantUnits(variantId);
 		void loadVariantOptions();
 		void (async () => {
 			await tick();
@@ -4040,11 +4097,28 @@
 			return;
 		}
 		poError = undefined;
+		poReviewError = undefined;
+		poShareData = buildPoShareData();
 		poReviewDisplay = true;
+	}
+	function buildPoShareData() {
+		return {
+			poCode: str(poForm.poCode).trim(),
+			supplierLabel: getSupplierLabel(poForm.supplierId),
+			branchLabel: getBranchLabel(poForm.branchId),
+			expectedAt: poForm.expectedAt,
+			totalCost: poTotalCost,
+			items: poForm.items.map((item) => ({ label: getVariantLabel(item.variantId), quantity: Number(item.quantity) || 0 }))
+		};
+	}
+	function closePOReview() {
+		if (poSubmitting || poShareBusy) return;
+		poReviewDisplay = false;
+		poReviewError = undefined;
 	}
 
 	async function doSubmitPO() {
-		if (poSubmitting || !encryptionKeys) return;
+		if (poSubmitting || poShareBusy || !encryptionKeys) return;
 		// B49: review đã validate — giữ 1 lần nữa để an toàn (dup có thể vừa xảy ra).
 		const validationError = validatePOForm();
 		if (validationError) {
@@ -4054,6 +4128,7 @@
 		}
 		const isEdit = poEditMode === 'edit' && !!poEditId;
 		poSubmitting = true;
+		poReviewError = undefined;
 		try {
 			const payload = {
 				poCode: str(poForm.poCode).trim(),
@@ -4092,62 +4167,52 @@
 					'success'
 				);
 				poReviewDisplay = false;
+				poReviewError = undefined;
 				poModalDisplay = false;
 				poCloseGuard.markClean();
-				// B49 (chain B): create thành công → mở modal share ảnh (edit → đóng luôn).
-				if (!isEdit) {
-					poShareData = {
-						poCode: str(poForm.poCode).trim(),
-						supplierLabel: getSupplierLabel(poForm.supplierId),
-						branchLabel: getBranchLabel(poForm.branchId),
-						expectedAt: poForm.expectedAt,
-						totalCost: poTotalCost, // B52 (m25115)
-						items: poForm.items.map((item) => ({ label: getVariantLabel(item.variantId), quantity: Number(item.quantity) || 0 }))
-					};
-					poShareDisplay = true;
-				}
 				await loadPOs();
 			} else {
-				poReviewDisplay = false;
-				poError = resolveServerMessage(response.message, lang, isEdit ? pageContents.toasts.poUpdateFailed : pageContents.toasts.poFailed);
+				poReviewError = resolveServerMessage(response.message, lang, isEdit ? pageContents.toasts.poUpdateFailed : pageContents.toasts.poFailed);
 			}
 		} catch (err) {
 			poSubmitting = false;
-			poReviewDisplay = false;
-			poError = resolveServerMessage(undefined, lang, pageContents.toasts.requestFailed);
+			poReviewError = resolveServerMessage(undefined, lang, pageContents.toasts.requestFailed);
 			if (import.meta.env.DEV) console.error('[admin/suppliers] submit PO failed:', err);
 		}
 	}
 
 	// B49 (chain B): render canvas → blob → navigator.share files (iOS 15+) hoặc download.
 	async function sharePoImage(forceDownload = false) {
-		if (poShareBusy || !poShareData) return;
+		if (poShareBusy || poSubmitting || !poShareData) return;
 		poShareBusy = true;
+		poReviewError = undefined;
 		try {
 			const el = document.getElementById('po-share-canvas');
 			if (!el) throw new Error('share canvas missing');
 			const { default: html2canvas } = await import('html2canvas');
 			const canvas = await html2canvas(el as HTMLElement, { backgroundColor: '#ffffff', scale: 2 });
 			const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-			poShareBusy = false;
-			if (!blob) return;
+			if (!blob) throw new Error('image conversion failed');
 			const fileName = (poShareData.poCode || 'purchase-order') + '.png';
 			const file = new File([blob], fileName, { type: 'image/png' });
 			const nav = navigator as Navigator & { canShare?: (data?: ShareData) => boolean };
 			if (!forceDownload && typeof nav.share === 'function' && typeof nav.canShare === 'function' && nav.canShare({ files: [file] })) {
 				await nav.share({ files: [file], title: poShareData.poCode });
 			} else {
-				// Fallback download (desktop / share files không khả dụng).
 				const url = URL.createObjectURL(blob);
 				const a = document.createElement('a');
 				a.href = url;
 				a.download = fileName;
 				a.click();
-				URL.revokeObjectURL(url);
+				setTimeout(() => URL.revokeObjectURL(url), 1000);
 			}
 		} catch (err) {
+			if (!(err instanceof DOMException && err.name === 'AbortError')) {
+				poReviewError = pageContents.poModal.reviewShareFailed[lang];
+				if (import.meta.env.DEV) console.error('[admin/suppliers] share PO image failed:', err);
+			}
+		} finally {
 			poShareBusy = false;
-			if (import.meta.env.DEV) console.error('[admin/suppliers] share PO image failed:', err);
 		}
 	}
 
@@ -6388,11 +6453,7 @@
 										onOptionCreate={(value) => openQuickCreate('variant', value, String(index))}
 										onTriggerDetail={() => { if (item.variantId) openSelectDetail('variant', item.variantId, index); }}
 									onValueChange={() => {
-										// B50 (m21047): chọn variant → fill giá nhập dự kiến + hệ số đơn vị đầu tiên
-										const v = variantOptions.find((vv) => vv._id === item.variantId);
-										item.unitCost = v?.lastPurchaseCost ?? 0;
-										item.unitFactor = v?.units?.[0]?.factor ?? undefined;
-										void syncPOVariantUnits(item.variantId);
+										void changePOItemVariant(index);
 									}}
 									/>
 								</div>
@@ -6409,7 +6470,15 @@
 										class="admin-filter-select po-item-unit"
 										size="sm"
 										bind:value={item.unitName}
-										options={variantOptions.find((v) => v._id === item.variantId)?.units?.map((u) => ({ value: u.name, label: u.name })) ?? []}
+										options={poUnitOptions(item.variantId)}
+										loading={poVariantUnitsLoading[item.variantId] ?? false}
+										emptyText={poVariantUnitsError[item.variantId] ? pageContents.poModal.unitLoadFailed[lang] : undefined}
+										loadingText={pageContents.poModal.loadingUnits[lang]}
+										onOpen={() => { void loadPOUnitsForItem(index, true); }}
+										onValueChange={(value) => {
+											const unit = poVariantUnitsById[item.variantId]?.find((entry) => entry.name === value);
+											if (unit) item.unitFactor = unit.factor;
+										}}
 										searchable
 										allowCreate
 										createOptionLabel={pageContents.poModal.createNew[lang]}
@@ -6507,8 +6576,8 @@
 {/if}
 
 <!-- ── B49 (chain B): Review trước submit ── -->
-{#if poReviewDisplay}
-	<Modal bind:display={poReviewDisplay} size="sm" isDimissable class="supplier-modal-root">
+{#if poReviewDisplay && poShareData}
+	<Modal bind:display={poReviewDisplay} size="lg" isDimissable class="supplier-modal-root" onCloseAttempt={() => { closePOReview(); return false; }}>
 		<Modal.Container>
 			<Modal.Container.Header actionButtons={{ close: { display: !isMobile } }}>
 				<div class="supplier-modal-title" bind:this={rvCrumbNavEl}>
@@ -6533,7 +6602,7 @@
 							role="menuitem"
 							onclick={() => {
 								rvCrumbMoreOpen = false;
-								poReviewDisplay = false;
+								closePOReview();
 							}}
 						>{pageContents.poModal.rootCrumb[lang]}</button>
 						<button
@@ -6542,7 +6611,7 @@
 							role="menuitem"
 							onclick={() => {
 								rvCrumbMoreOpen = false;
-								poReviewDisplay = false;
+								closePOReview();
 							}}
 						>{pageContents.poModal.title[lang]}</button>
 					</div>
@@ -6552,17 +6621,15 @@
 					<button
 						type="button"
 						class="supplier-modal-title__label supplier-modal-title__crumb"
-						disabled={poSubmitting}
-						onclick={() => {
-							poReviewDisplay = false;
-						}}
+						disabled={poSubmitting || poShareBusy}
+						onclick={closePOReview}
 					>
 						{pageContents.poModal.rootCrumb[lang]}
 					</button>
 			{/if}
 			{#if rvCrumbOverflow < 2}
 					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
-				<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" disabled={poSubmitting} onclick={() => { poReviewDisplay = false; }}>{pageContents.poModal.title[lang]}</button>
+				<button type="button" class="supplier-modal-title__name supplier-modal-title__crumb" disabled={poSubmitting || poShareBusy} onclick={() => { closePOReview(); }}>{pageContents.poModal.title[lang]}</button>
 			{/if}
 					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
 					<span class="supplier-modal-title__name supplier-modal-title__name--active">
@@ -6571,25 +6638,36 @@
 				</div>
 			</Modal.Container.Header>
 			<Modal.Container.Body>
-				<div class="po-review">
-					<div class="po-review-row"><span>{pageContents.poModal.reviewSupplier[lang]}</span><strong>{getSupplierLabel(poForm.supplierId)}</strong></div>
-					<div class="po-review-row"><span>{pageContents.poModal.reviewBranch[lang]}</span><strong>{getBranchLabel(poForm.branchId)}</strong></div>
-					<div class="po-review-row"><span>{pageContents.poModal.reviewExpectedAt[lang]}</span><strong>{poForm.expectedAt ? formatDate(poForm.expectedAt) : '—'}</strong></div>
-					<div class="po-review-row"><span>{pageContents.poModal.reviewItems[lang]}</span><strong>{poForm.items.length}</strong></div>
-					<div class="po-review-row"><span>{pageContents.poModal.totalCost[lang]}</span><strong>{formatPoMoney(poTotalCost)}</strong></div>
-					<div class="po-review-items">
-						{#each poForm.items as item, index (index)}
-							<div class="po-review-item">{getVariantLabel(item.variantId)} × {item.quantity}</div>
-						{/each}
-					</div>
+				<!-- Một nguồn DOM cho cả preview và html2canvas; dùng hex/rgb trong CSS. -->
+				<div id="po-share-canvas" class="po-share-canvas">
+					<div class="po-share-brand">{pageContents.poModal.shareAppTitle[lang]}</div>
+					<div class="po-share-code">{poShareData.poCode}</div>
+					<div class="po-share-row"><span>{pageContents.poModal.shareSupplier[lang]}</span><strong>{poShareData.supplierLabel}</strong></div>
+					<div class="po-share-row"><span>{pageContents.poModal.shareBranch[lang]}</span><strong>{poShareData.branchLabel}</strong></div>
+					<div class="po-share-row"><span>{pageContents.poModal.shareDate[lang]}</span><strong>{poShareData.expectedAt ? formatDate(poShareData.expectedAt) : '—'}</strong></div>
+					<div class="po-share-row po-share-total"><span>{pageContents.poModal.totalCost[lang]}</span><strong>{formatPoMoney(poShareData.totalCost)}</strong></div>
+					<table class="po-share-table">
+						<thead><tr><th>{pageContents.poModal.shareItem[lang]}</th><th>{pageContents.poModal.shareQty[lang]}</th></tr></thead>
+						<tbody>
+							{#each poShareData.items as item, shareIndex (shareIndex)}
+								<tr><td>{item.label}</td><td>{item.quantity}</td></tr>
+							{/each}
+						</tbody>
+					</table>
 				</div>
+				{#if poReviewError}<p class="form-hint form-hint--error" role="alert">{poReviewError}</p>{/if}
 			</Modal.Container.Body>
 			<Modal.Container.Footer>
-				<!-- create/save = success -->
-				<Button color="success" onClick={doSubmitPO} loading={poSubmitting} disabled={poSubmitting}>
+				<Button color="primary" onClick={() => sharePoImage(false)} loading={poShareBusy} disabled={poShareBusy || poSubmitting}>
+					{pageContents.poModal.share[lang]}
+				</Button>
+				<Button color="default" variant="outline" disabled={poShareBusy || poSubmitting} onClick={() => sharePoImage(true)}>
+					{pageContents.poModal.shareDownload[lang]}
+				</Button>
+				<Button color="success" onClick={doSubmitPO} loading={poSubmitting} disabled={poSubmitting || poShareBusy}>
 					{pageContents.poModal.reviewConfirm[lang]}
 				</Button>
-				<Button color="default" variant="ghost" disabled={poSubmitting} onClick={() => { poReviewDisplay = false; }}>
+				<Button color="default" variant="ghost" disabled={poSubmitting || poShareBusy} onClick={closePOReview}>
 					{pageContents.modals.cancel[lang]}
 				</Button>
 			</Modal.Container.Footer>
@@ -6942,7 +7020,7 @@
 {#if poProductDetailDisplay}
 		<Modal bind:display={poProductDetailDisplay} size="lg" isDimissable class="supplier-modal-root" onCloseAttempt={() => { if (poProductQuickBusy || poProductDetailBusy) return false; closePOProductDetail(); return false; }}>
 			<Modal.Container>
-				<Modal.Container.Header actionButtons={{ close: { display: true } }}>
+				<Modal.Container.Header actionButtons={{ close: { display: !isMobile } }}>
 					<div class="supplier-modal-title" bind:this={pdCrumbNavEl}>
 						{#if pdCrumbOverflow >= 1}
 							<button type="button" class="supplier-modal-title__more" aria-label={pageContents.supplierModal.crumbMore[lang]} aria-expanded={pdCrumbMoreOpen} onclick={() => (pdCrumbMoreOpen = !pdCrumbMoreOpen)}>•••</button>
@@ -7020,93 +7098,6 @@
 			</Modal.Container>
 		</Modal>
 	{/if}
-
-<!-- ── B49 (chain B): Share ảnh PO sau khi tạo thành công ── -->
-{#if poShareDisplay && poShareData}
-	<Modal bind:display={poShareDisplay} size="sm" isDimissable class="supplier-modal-root">
-		<Modal.Container>
-			<Modal.Container.Header actionButtons={{ close: { display: true } }}>
-				<div class="supplier-modal-title" bind:this={shCrumbNavEl}>
-			{#if shCrumbOverflow > 0}
-				<button
-					type="button"
-					class="supplier-modal-title__more"
-					aria-label={pageContents.supplierModal.crumbMore[lang as 'vi' | 'en']}
-					aria-expanded={shCrumbMoreOpen}
-					tabindex={shCrumbOverflow > 0 ? 0 : -1}
-					aria-hidden={shCrumbOverflow > 0 ? undefined : 'true'}
-					style={shCrumbOverflow > 0 ? undefined : 'visibility:hidden;pointer-events:none;'}
-					onclick={() => (shCrumbMoreOpen = !shCrumbMoreOpen)}
-				>
-					<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>
-				</button>
-				{#if shCrumbMoreOpen}
-					<div class="supplier-crumb-popover" role="menu">
-						<button
-							type="button"
-							class="supplier-crumb-popover__item"
-							role="menuitem"
-							onclick={() => {
-								shCrumbMoreOpen = false;
-								poShareDisplay = false;
-							}}
-						>{pageContents.poModal.rootCrumb[lang]}</button>
-					</div>
-				{/if}
-			{/if}
-			{#if shCrumbOverflow < 1}
-					<button
-						type="button"
-						class="supplier-modal-title__label supplier-modal-title__crumb"
-						onclick={() => {
-							poShareDisplay = false;
-						}}
-					>
-						{pageContents.poModal.rootCrumb[lang]}
-					</button>
-			{/if}
-			{#if shCrumbOverflow < 2}
-					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
-					<span class="supplier-modal-title__name">{poShareData.poCode}</span>
-			{/if}
-					<span class="supplier-modal-title__name" aria-hidden="true">›</span>
-					<span class="supplier-modal-title__name supplier-modal-title__name--active">{pageContents.poModal.shareTitle[lang]}</span>
-				</div>
-			</Modal.Container.Header>
-			<Modal.Container.Body>
-				<!-- html2canvas chỉ render màu hex/rgb an toàn → inline style, không oklch -->
-				<div id="po-share-canvas" class="po-share-canvas">
-					<div class="po-share-brand">{pageContents.poModal.shareAppTitle[lang]}</div>
-					<div class="po-share-code">{poShareData.poCode}</div>
-					<div class="po-share-row"><span>{pageContents.poModal.shareSupplier[lang]}</span><strong>{poShareData.supplierLabel}</strong></div>
-					<div class="po-share-row"><span>{pageContents.poModal.shareBranch[lang]}</span><strong>{poShareData.branchLabel}</strong></div>
-					<div class="po-share-row"><span>{pageContents.poModal.shareDate[lang]}</span><strong>{poShareData.expectedAt ? formatDate(poShareData.expectedAt) : '—'}</strong></div>
-					<div class="po-share-row po-share-total"><span>{pageContents.poModal.totalCost[lang]}</span><strong>{formatPoMoney(poShareData.totalCost)}</strong></div>
-						<table class="po-share-table">
-						<thead><tr><th>{pageContents.poModal.shareItem[lang]}</th><th>{pageContents.poModal.shareQty[lang]}</th></tr></thead>
-						<tbody>
-							{#each poShareData.items as it, shareIndex (shareIndex)}
-								<tr><td>{it.label}</td><td>{it.quantity}</td></tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
-			</Modal.Container.Body>
-			<Modal.Container.Footer>
-				<!-- share = primary -->
-				<Button color="primary" onClick={() => sharePoImage(false)} loading={poShareBusy} disabled={poShareBusy}>
-					{pageContents.poModal.share[lang]}
-				</Button>
-				<Button color="default" variant="outline" disabled={poShareBusy} onClick={() => sharePoImage(true)}>
-					{pageContents.poModal.shareDownload[lang]}
-				</Button>
-				<Button color="default" variant="ghost" disabled={poShareBusy} onClick={() => { poShareDisplay = false; }}>
-					{pageContents.poModal.shareClose[lang]}
-				</Button>
-			</Modal.Container.Footer>
-		</Modal.Container>
-	</Modal>
-{/if}
 
 <!-- ── Modal tạo nhanh Category / Brand cho Product trong PO ── -->
 {#if poProductQuickDisplay}

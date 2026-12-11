@@ -18,6 +18,7 @@ export function ensureKeyboardHost(
 	let released = false;
 	refCount++;
 	numberKeyboardState.target = target;
+	numberKeyboardState.syncVersion++;
 
 	timeId = requestAnimationFrame(() => {
 		if (released) return; // cleanup đã chạy trước khi rAF kịp fire → không mount nữa
@@ -27,6 +28,8 @@ export function ensureKeyboardHost(
 			document.body.appendChild(hostContainer);
 			hostComponent = mount(KeyboardHost, { target: hostContainer });
 		}
+		// Host có thể đã mount từ input trước: vẫn phải căn lại cho target mới.
+		numberKeyboardState.syncVersion++;
 	});
 
 	return () => {

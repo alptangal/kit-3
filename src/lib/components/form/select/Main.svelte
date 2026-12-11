@@ -837,6 +837,7 @@
 				configs.status.highlightedIndex = -1;
 				editingValue = null;
 			} else {
+				props.onOpen?.();
 				// Highlight first non-disabled option
 				const firstIndex = configs.visibleOptions.findIndex((o) => !o.disabled);
 				configs.status.highlightedIndex = firstIndex >= 0 ? firstIndex : -1;
@@ -861,6 +862,7 @@
 		open() {
 			if (configs.disabled) return;
 			configs.status.open = true;
+			props.onOpen?.();
 			const firstIndex = configs.visibleOptions.findIndex((o) => !o.disabled);
 			configs.status.highlightedIndex = firstIndex >= 0 ? firstIndex : -1;
 			configs.focusSearchInput();
@@ -1845,8 +1847,13 @@
 			onscroll={(e) => configs.checkScrollLoad(e.target as HTMLElement)}
 		>
 			{#if configs.visibleOptions.length === 0 && !configs.showCreateOption}
-				<div class="select-no-options">
-					{noOptionsTextDerived}
+				<div class="select-no-options" role="status">
+					{#if configs.loading}
+						<span class="select-spinner" aria-hidden="true"></span>
+						{props.loadingText ?? 'Loading…'}
+					{:else}
+						{props.emptyText ?? noOptionsTextDerived}
+					{/if}
 				</div>
 			{:else}
 				{#each configs.visibleOptions as opt, index (opt.value)}

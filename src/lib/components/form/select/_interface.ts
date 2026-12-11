@@ -58,6 +58,11 @@ export interface SelectProps extends BasicProps {
 	clearLabel?: TranslateContent | string;
 	maxHeight?: number | string;
 	loading?: boolean;
+	/** Gọi mỗi lần mở options (trigger, icon hoặc configs.open), sau disabled guard. */
+	onOpen?: () => void;
+	/** Nội dung khi danh sách rỗng (không áp dụng lúc đang loading). */
+	emptyText?: TranslateContent | string;
+	loadingText?: TranslateContent | string;
 	color?: Color;
 	validation?: {
 		[k in keyof EventListener]:

@@ -7,33 +7,81 @@
 	import type { BasicProps } from '$components/interface';
 	import type { NumberKeyAllowed } from '$components/form/input/_interface';
 	import { client } from '$store/basic.svelte';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 
-	// Khoảng cách tối thiểu giữa đáy input và đỉnh keyboard — chênh nhỏ hơn này
-	// nghĩa là keyboard đè lên input → cần đẩy nội dung trang lên trên.
 	const OFFSET = 5;
+	const BOTTOM_TARGET_OFFSET = 16;
 
-	/**
-	 * Scroll container thật của app: ancestor gần nhất có overflow auto/scroll
-	 * và nội dung tràn (app shell `div.w-full.h-full` — KHÔNG phải window).
-	 * Window scrollTo vô tác dụng ở đây → mọi compensation phải cuộn container.
-	 */
 	function findScrollContainer(el: HTMLElement): HTMLElement | null {
+		const modal = el.closest<HTMLElement>('.modal-body-root');
+		if (modal) return modal;
 		let node: HTMLElement | null = el.parentElement;
 		while (node && node !== document.body) {
 			const oy = getComputedStyle(node).overflowY;
-			if ((oy === 'auto' || oy === 'scroll') && node.scrollHeight > node.clientHeight + 1) {
-				return node;
-			}
+			if (oy === 'auto' || oy === 'scroll') return node;
 			node = node.parentElement;
 		}
 		return null;
 	}
 
+	let activeScroller: HTMLElement | null = null;
+	let originalPaddingBottom = '';
+	let basePaddingBottom = 0;
+	let syncRaf = 0;
+	let positionActive = false;
+
+	function restoreScrollRoom() {
+		if (activeScroller) activeScroller.style.paddingBottom = originalPaddingBottom;
+		activeScroller = null;
+		originalPaddingBottom = '';
+		basePaddingBottom = 0;
+	}
+
+	function syncPosition() {
+		syncRaf = 0;
+		if (!positionActive || !configs.ref) return;
+		const target = numberKeyboardState.target?.ref;
+		if (!target?.isConnected) return;
+		const scroller = findScrollContainer(target);
+		if (activeScroller && activeScroller !== scroller) restoreScrollRoom();
+		if (scroller && activeScroller !== scroller) {
+			activeScroller = scroller;
+			originalPaddingBottom = scroller.style.paddingBottom;
+			basePaddingBottom = Number.parseFloat(getComputedStyle(scroller).paddingBottom) || 0;
+		}
+		if (!activeScroller) return;
+
+		// Luôn tính từ padding nền, không cộng dồn phần bù của lần sync trước.
+		const keyboardHeight = configs.ref.offsetHeight;
+		const roomPadding = Math.max(basePaddingBottom, keyboardHeight + OFFSET);
+		activeScroller.style.paddingBottom = `${roomPadding}px`;
+		const keyboardTop = configs.ref.getBoundingClientRect().top;
+		const targetBottom = target.getBoundingClientRect().bottom;
+		const needed = targetBottom - (keyboardTop - BOTTOM_TARGET_OFFSET);
+		// Chỉ cuộn input bị che lên; không kéo input đang nhìn thấy xuống.
+		if (needed > 1) {
+			activeScroller.scrollTop += needed;
+			const remaining = target.getBoundingClientRect().bottom - (keyboardTop - BOTTOM_TARGET_OFFSET);
+			if (remaining > 1) {
+				activeScroller.style.paddingBottom = `${roomPadding + remaining + OFFSET}px`;
+				activeScroller.scrollTop += remaining;
+			}
+		}
+	}
+
+	function scheduleSync() {
+		if (!positionActive) return;
+		if (syncRaf) cancelAnimationFrame(syncRaf);
+		syncRaf = requestAnimationFrame(syncPosition);
+	}
+
+	$effect(() => {
+		const syncVersion = numberKeyboardState.syncVersion;
+		if (syncVersion > 0) scheduleSync();
+	});
+
 	let { ...props }: KeyboardNumberProps = $props();
 	let configs: KeyboardNumberConfigs = $state({
-		// timeId khởi tạo ngay từ $state (không đợi onMount) — load handler luôn có
-		// Map bất kể thứ tự attachment vs onMount khi keyboard mount qua host.
 		timeId: new Map(),
 		get style() {
 			const defaultStyles: (string | undefined)[] = ['keyboard-number-root'];
@@ -42,51 +90,28 @@
 		event: [
 			{
 				events: {
-					load(e, data) {
-						if (!(data?.node instanceof HTMLElement) || !configs.timeId) return;
+					load() {
 						if (client.browser?.visualKeyboard) client.browser.visualKeyboard.ref = configs.ref;
-						let bodyHeightBackup: undefined | string;
-						requestAnimationFrame(() => {
-							if (!(data.node instanceof HTMLElement) || !numberKeyboardState.target?.ref) return;
-							const kbRect = data.node.getBoundingClientRect();
-							const targetRect = numberKeyboardState.target.ref.getBoundingClientRect();
-							bodyHeightBackup = document.body.style.getPropertyValue('margin-top');
-							if (kbRect.top - targetRect.bottom < OFFSET) {
-								// Keyboard đè input: cuộn SCROLL CONTAINER (không phải window —
-								// app shell là div.w-full.h-full overflow:auto, window scrollTo
-								// vô tác dụng) để input vào vùng clip phía trên keyboard.
-								const scroller = findScrollContainer(numberKeyboardState.target.ref);
-								let needMargin = targetRect.bottom - (kbRect.top - OFFSET);
-								if (scroller && needMargin > 0) {
-									// Còn chỗ cuộn → cuộn container đúng lượng thiếu; re-measure
-									// rect sau cuộn (getBoundingClientRect đổi theo scrollTop).
-									const maxTop = scroller.scrollHeight - scroller.clientHeight;
-									const room = Math.max(0, maxTop - scroller.scrollTop);
-									const scrollUp = Math.min(needMargin, room);
-									if (scrollUp > 0) {
-										scroller.scrollTop += scrollUp;
-										const newRect = numberKeyboardState.target.ref.getBoundingClientRect();
-										needMargin = newRect.bottom - (kbRect.top - OFFSET);
-									}
-								}
-								if (needMargin > 0) {
-									// Hết chỗ cuộn (input gần đáy nội dung) → margin âm đẩy cả
-									// trang lên, input + phần trên hiện trên keyboard (fallback).
-									document.body.style.marginTop = `-${needMargin}px`;
-								}
-								data.node.style.bottom = `${0}px`;
-							} else if (kbRect.top - targetRect.bottom > OFFSET) {
-								// Keyboard cách input quá xa: kéo nội dung xuống gần keyboard hơn.
-								document.body.style.marginTop = `${kbRect.top - targetRect.bottom - OFFSET}px`;
-							}
-						});
+						positionActive = true;
+						void tick().then(scheduleSync);
+						window.visualViewport?.addEventListener('resize', scheduleSync);
+						window.visualViewport?.addEventListener('scroll', scheduleSync);
+						window.addEventListener('resize', scheduleSync);
+						window.addEventListener('orientationchange', scheduleSync);
+						window.addEventListener('scroll', scheduleSync, true);
 						return () => {
-							document.body.style.marginTop = bodyHeightBackup ?? '0px';
+							positionActive = false;
+							if (syncRaf) cancelAnimationFrame(syncRaf);
+							syncRaf = 0;
+							window.visualViewport?.removeEventListener('resize', scheduleSync);
+							window.visualViewport?.removeEventListener('scroll', scheduleSync);
+							window.removeEventListener('resize', scheduleSync);
+							window.removeEventListener('orientationchange', scheduleSync);
+							window.removeEventListener('scroll', scheduleSync, true);
+							restoreScrollRoom();
 						};
 					},
 					mousedown(e) {
-						// Root-level: phủ cả vùng trống (gap) giữa các phím — mousedown ở vùng
-						// trống không được focus native input. Per-key preventDefault nằm ở keyEvents().
 						(e as MouseEvent).preventDefault();
 					}
 				}
@@ -94,11 +119,7 @@
 		]
 	});
 
-	// ── Cấu hình phím — tập trung theo pattern configs $state (Checkbox/DataTable) ──
-	// label = ký tự hiển thị trên nút, detail = chuỗi gửi qua CustomEvent('keydown')
-	// cho input tiêu thụ (calculator xử lý '=', 'x'→'*', ':'→'/').
 	type NumberKeyConfig = { label: string; detail: NumberKeyAllowed };
-	// Lưới số: 7 8 9 x / 4 5 6 - / 1 2 3 + / 0 . % =
 	const NUMBER_KEYS: NumberKeyConfig[] = [
 		{ label: '7', detail: '7' },
 		{ label: '8', detail: '8' },
@@ -117,15 +138,8 @@
 		{ label: '%', detail: '%' },
 		{ label: '=', detail: '=' }
 	];
-	// Props dùng chung cho mọi phím — góc vuông (không bo) + không delay (bấm là chạy).
 	const KEY_PROPS = { rounded: 'none', delay: '0ms' } as const;
 
-	/**
-	 * Sự kiện mousedown dùng chung cho 1 phím — preventDefault (không focus native
-	 * input, caret do visual keyboard quản lý) + dispatch CustomEvent('keydown',
-	 * { detail }) → input (form/input Main.svelte) tiêu thụ để cập nhật value.
-	 * Closure per phím (Button events không có kênh truyền payload khác).
-	 */
 	function keyEvents(detail: NumberKeyAllowed): BasicProps['events'] {
 		return [
 			{
@@ -174,15 +188,10 @@
 <style lang="scss">
 	.keyboard-number-root {
 		@apply grid grid-cols-4;
-		/* 5 hàng ăn khít chiều cao root (AC/( )/Del/: + 4 hàng số) — phím dồn
-		   full-cell thay vì cao theo min-height cố định của Button (2.5rem). */
 		grid-template-rows: repeat(5, minmax(0, 1fr));
 		--safe-bottom: env(safe-area-inset-bottom, 0px);
 		--safe-top: env(safe-area-inset-top, 0px);
 		padding-bottom: max(16px, env(safe-area-inset-bottom));
-		/* Yêu cầu user: nền mờ che nội dung trang phía sau (không lộ qua khe),
-		   phím KHÔNG có gap (khít nhau như bàn phím hệ thống — gap lộ nội dung
-		   gây mất tập trung). Nền đặt trên root, phím tự phủ kín root. */
 		background: var(--background, #fff);
 		backdrop-filter: blur(14px);
 		-webkit-backdrop-filter: blur(14px);
@@ -190,8 +199,6 @@
 		box-shadow: 0 -8px 24px -12px rgb(0 0 0 / 0.18);
 		position: fixed;
 		bottom: 0px;
-		// Host mount trực tiếp dưới body nên phải cao hơn modal/overlay (10000)
-		// để bàn phím không bị các layer form che khi nhập số.
 		z-index: 10500;
 		left: 50%;
 		transform: translateX(-50%);
@@ -202,8 +209,6 @@
 			border-top-color: var(--border, hsl(0 0% 24%));
 		}
 
-		/* Phím chiếm FULL CELL: Button mặc định khóa height/min-height 2.5rem →
-		   override. Hàng 1 có div bọc 2 nút ( ( ) ) — div con cũng phải stretch. */
 		:global(.button-root) {
 			height: 100%;
 			min-height: 0;
