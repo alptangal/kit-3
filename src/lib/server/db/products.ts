@@ -17,7 +17,7 @@ const variantsKeyspace = `\`${cb_bucketName}\`.\`${cb_scopeName}\`.\`product_var
 const categoriesKeyspace = `\`${cb_bucketName}\`.\`${cb_scopeName}\`.\`categories\``;
 const brandsKeyspace = `\`${cb_bucketName}\`.\`${cb_scopeName}\`.\`brands\``;
 
-const adminMessages = {
+export const adminMessages = {
 	notFound: {
 		vi: 'Không tìm thấy sản phẩm',
 		en: 'Product not found'
@@ -97,6 +97,18 @@ const adminMessages = {
 	skuTaken: {
 		vi: 'SKU đã được sử dụng',
 		en: 'SKU is already taken'
+	} as TranslateContent,
+	unitInvalid: {
+		vi: 'Đơn vị tính không hợp lệ',
+		en: 'Invalid unit'
+	} as TranslateContent,
+	unitDuplicate: {
+		vi: 'Đơn vị tính đã tồn tại',
+		en: 'Unit already exists'
+	} as TranslateContent,
+	unitCreateFailed: {
+		vi: 'Tạo đơn vị tính thất bại',
+		en: 'Failed to create unit'
 	} as TranslateContent
 };
 
@@ -557,6 +569,70 @@ export class ProductAdminService {
 		}
 
 		return { success: true, data: sanitizeVariantForAdmin({ ...res.data as ProductVariant, _id: documentKey }) };
+	}
+
+	static async appendVariantUnit(
+		actor: ActorContext,
+		documentKey: string,
+		unit: VariantUnit
+	): Promise<{ success: boolean; messages: TranslateContent }> {
+		const denied = await this.requirePermission(actor, 'products:update', null, documentKey);
+		if (denied) return denied;
+
+		const name = typeof unit?.name === 'string' ? unit.name.trim() : '';
+		const factor = Number(unit?.factor);
+		const price = unit?.price;
+		if (
+			!documentKey ||
+			!name ||
+			!Number.isFinite(factor) ||
+			factor <= 0 ||
+			(price !== null && price !== undefined && (typeof price !== 'number' || !Number.isFinite(price)))
+		) {
+			return { success: false, messages: adminMessages.unitInvalid };
+		}
+
+		const newUnit: VariantUnit = { name, factor, price: price ?? null };
+		try {
+			// Một mutation trên document hiện tại: không đọc–merge–PUT toàn bộ document,
+			// nhờ đó hai request nối Unit đồng thời không ghi đè mảng units của nhau.
+			const res = await cbVariants.document.query({
+				statement: `UPDATE ${variantsKeyspace}
+					USE KEYS $1
+					SET units = ARRAY_APPEND(IFMISSINGORNULL(units, []), $2), updatedAt = $3
+					WHERE (deletedAt IS NULL OR deletedAt IS MISSING)
+						AND NOT ANY existingUnit IN IFMISSINGORNULL(units, [])
+							SATISFIES LOWER(TRIM(existingUnit.name)) = LOWER($4) END
+					RETURNING units`,
+				args: [documentKey, newUnit, new Date().toISOString(), name],
+				readonly: false
+			});
+			if (!res.ok) return { success: false, messages: adminMessages.unitCreateFailed };
+			if ((res.data?.results?.length ?? 0) > 0) {
+				return {
+					success: true,
+					messages: { vi: 'Tạo đơn vị tính thành công', en: 'Unit created successfully' }
+				};
+			}
+
+			// Mutation không match: phân biệt biến thể không tồn tại với trùng tên Unit.
+			const current = await cbVariants.document.get({ documentKey });
+			if (!current.ok || !current.data || current.data.deletedAt) {
+				return { success: false, messages: adminMessages.variantNotFound };
+			}
+			const units = Array.isArray(current.data.units) ? current.data.units : [];
+			const duplicate = units.some(
+				(existing: unknown) =>
+					typeof (existing as VariantUnit)?.name === 'string' &&
+					(existing as VariantUnit).name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
+			);
+			return {
+				success: false,
+				messages: duplicate ? adminMessages.unitDuplicate : adminMessages.unitCreateFailed
+			};
+		} catch {
+			return { success: false, messages: adminMessages.unitCreateFailed };
+		}
 	}
 
 	static async createVariant(

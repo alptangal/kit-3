@@ -11,6 +11,7 @@ import { encryption } from '$modules/encryption';
 import { systemVault } from '$store/initSystemVault';
 import { resolveLang, localizePayload } from '$lib/server/i18n';
 import { Users, adminMessages, authMessages, type ActorContext } from '$lib/server/db/users';
+import { adminMessages as productAdminMessages } from '$lib/server/db/products';
 import { cbData } from '$modules/couchbase/clients';
 import { applyRateLimit } from '$lib/server/rate-limit';
 import type { LanguageCode, ServerResponse, TranslateContent } from '$interfaces/basic';
@@ -268,13 +269,14 @@ export async function getActorContext(locals: App.Locals): Promise<ActorContext 
  * So sánh theo identity (===) với chính các hằng số service trả về — không so string.
  */
 export function statusForServiceFailure(messages: TranslateContent): number {
-	if (messages === adminMessages.notFound) return 404;
-	if (messages === adminMessages.permissionDenied) return 403;
+	if (messages === adminMessages.notFound || messages === productAdminMessages.variantNotFound) return 404;
+	if (messages === adminMessages.permissionDenied || messages === productAdminMessages.permissionDenied) return 403;
 	if (
 		messages === adminMessages.userAlreadyDeleted ||
 		messages === adminMessages.userNotDeleted ||
 		messages === authMessages.emailTaken ||
-		messages === authMessages.usernameTaken
+		messages === authMessages.usernameTaken ||
+		messages === productAdminMessages.unitDuplicate
 	) {
 		return 409;
 	}

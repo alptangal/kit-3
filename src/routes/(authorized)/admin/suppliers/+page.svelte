@@ -1729,10 +1729,13 @@
 	// ── Modal tạo PO ──
 	let poModalDisplay = $state(false);
 	let poSubmitting = $state(false);
+	let poSubmitSequence = 0;
 	let poError = $state<string | undefined>(undefined);
 	// B47 (m19661): edit PO draft — mode + id + row gốc (crumb active)
 	let poEditMode = $state<'create' | 'edit'>('create');
 	let poEditId = $state<string | null>(null);
+	let poEditLoadedId = $state<string | null>(null);
+	let poEditRequestSequence = 0;
 	let poOriginalCode = $state('');
 	// B47: xoá 1 PO từ status modal (chỉ draft/cancelled)
 	let poDeleteConfirmDisplay = $state(false);
@@ -1766,6 +1769,11 @@
 		form: () => poForm,
 		openConfirm: () => (dirtyPOCloseDisplay = true),
 		close: () => {
+			// Vô hiệu mọi response edit/submit còn chờ khi form đã đóng.
+			poEditRequestSequence += 1;
+			poSubmitSequence += 1;
+			poSubmitting = false;
+			poEditLoadedId = null;
 			closePOEntityDetails();
 			poModalDisplay = false;
 			dirtyPOCloseDisplay = false;
@@ -1815,7 +1823,11 @@
 	});
 
 	// B50 (m21047): nút Save PO disabled khi form invalid — disable thay vì báo lỗi lúc bấm.
-	const poFormInvalid = $derived(validatePOForm() !== undefined || !encryptionKeys);
+	const poFormInvalid = $derived(
+		validatePOForm() !== undefined ||
+		!encryptionKeys ||
+		(poEditMode === 'edit' && (!poEditId || poEditLoadedId !== poEditId))
+	);
 	// B49 (chain B): 2 dòng trùng variantId → highlight + chặn submit.
 	function poItemDuplicate(index: number): boolean {
 		const cur = poForm.items[index];
@@ -1882,6 +1894,7 @@
 	let poUnitCreateError = $state('');
 	let poUnitCreateIndex = $state(-1);
 	let poUnitCreatePrevious: { unitName?: string; unitFactor?: number } | null = null;
+	let poUnitCreateSequence = 0;
 	let poProductQuickKind = $state<'category' | 'brand'>('category');
 	let poProductQuickDisplay = $state(false);
 	let poProductQuickName = $state('');
@@ -2117,6 +2130,8 @@
 	function openPOUnitCreate(index: number, value: string) {
 		const item = poForm.items[index];
 		if (!item || !value.trim()) return;
+		poUnitCreateSequence += 1;
+		poUnitCreateBusy = false;
 		poUnitCreateIndex = index;
 		poUnitCreatePrevious = item ? { unitName: item.unitName, unitFactor: item.unitFactor } : null;
 		poUnitCreateName = value.trim();
@@ -2145,43 +2160,55 @@
 			poUnitCreateError = pageContents.poModal.unitCreateRequired[lang];
 			return;
 		}
+		const operation = ++poUnitCreateSequence;
+		const isCurrent = () => poUnitCreateSequence === operation && poUnitCreateIndex === itemIndex;
 		poUnitCreateBusy = true;
 		poUnitCreateError = '';
 		try {
-			const detailResponse = await encryption.fetchSecure('/api/admin/variants/detail', { method: 'POST', body: { documentKey: targetVariantId } }, encryptionKeys);
-			if (!detailResponse.ok) throw new Error('variant detail failed');
-			const detail = (detailResponse.data ?? {}) as Record<string, unknown>;
-			const units = normalizePOVariantUnits(detail.units);
-			if (units.some((unit) => unit.name.toLowerCase() === name.toLowerCase())) {
-				poUnitCreateError = pageContents.poModal.unitCreateDuplicate[lang];
+			// Đọc detail trước: retry sau khi append đã thành công nhưng xác nhận lỗi
+			// sẽ chọn Unit hiện có thay vì append lần nữa.
+			let units = await syncPOVariantUnits(targetVariantId, true);
+			if (!isCurrent()) return;
+			if (units === null || poVariantUnitsError[targetVariantId]) {
+				poUnitCreateError = pageContents.poModal.unitLoadFailed[lang];
 				return;
 			}
-			const response = await encryption.fetchSecure('/api/admin/variants/update', {
-				method: 'POST',
-				body: { documentKey: targetVariantId, units: [...units, { name, factor: 1, price: null }] }
-			}, encryptionKeys);
-			if (!response.ok) {
-				poUnitCreateError = resolveServerMessage(response.message, lang, pageContents.poModal.unitCreateFailed);
+			let confirmed = units.find((unit) => unit.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+			if (!confirmed) {
+				const response = await encryption.fetchSecure('/api/admin/variants/append-unit', {
+					method: 'POST',
+					body: { documentKey: targetVariantId, unit: { name, factor: 1, price: null } }
+				}, encryptionKeys);
+				if (!isCurrent()) return;
+				if (!response.ok) {
+					poUnitCreateError = resolveServerMessage(response.message, lang, pageContents.poModal.unitCreateFailed);
+					return;
+				}
+				units = await syncPOVariantUnits(targetVariantId, true);
+				if (!isCurrent()) return;
+				if (units === null || poVariantUnitsError[targetVariantId]) {
+					poUnitCreateError = pageContents.poModal.unitLoadFailed[lang];
+					return;
+				}
+				confirmed = units.find((unit) => unit.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+			}
+			if (!confirmed) {
+				poUnitCreateError = pageContents.poModal.unitLoadFailed[lang];
 				return;
 			}
-			const savedUnits = [...units, { name, factor: 1, price: null }];
-			cachePOVariantUnits(targetVariantId, savedUnits);
-			if (poForm.items[itemIndex]?.variantId === targetVariantId) {
-				poForm.items[itemIndex].unitName = name;
-				poForm.items[itemIndex].unitFactor = 1;
+			const currentItem = poForm.items[itemIndex];
+			if (currentItem?.variantId === targetVariantId) {
+				currentItem.unitName = confirmed.name;
+				currentItem.unitFactor = confirmed.factor;
 			}
 			poUnitCreateDisplay = false;
 			poUnitCreateIndex = -1;
 			poUnitCreatePrevious = null;
-			const confirmedUnits = await syncPOVariantUnits(targetVariantId, true);
-			if (poVariantUnitsError[targetVariantId] || !confirmedUnits?.some((unit) => unit.name === name)) {
-				poUnitCreateError = pageContents.poModal.unitLoadFailed[lang];
-			}
 		} catch (error) {
-			poUnitCreateError = pageContents.poModal.unitCreateFailed[lang];
+			if (isCurrent()) poUnitCreateError = pageContents.poModal.unitCreateFailed[lang];
 			if (import.meta.env.DEV) console.error('[admin/suppliers] unit create failed:', error);
 		} finally {
-			poUnitCreateBusy = false;
+			if (isCurrent()) poUnitCreateBusy = false;
 		}
 	}
 	function removePOProductAttribute(attrName: string) {
@@ -3373,7 +3400,13 @@
 
 	// ── Modal tạo PO ──
 	function openPOModal() {
+		poEditRequestSequence += 1;
+		poSubmitSequence += 1;
+		poSubmitting = false;
+		poEditLoadedId = null;
 		poEditMode = 'create'; // B47 (m19661)
+		poEditId = null;
+		poOriginalCode = '';
 		poForm = { poCode: "QN-" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 5).toUpperCase(), supplierId: '', branchId: '', expectedAt: '', items: [] };
 		poError = undefined;
 		poModalDisplay = true;
@@ -3773,14 +3806,25 @@
 		if (!item?.variantId) return;
 		poUnitSelectIndex = itemIndex;
 		const variantId = item.variantId;
+		const requestedUnitName = item.unitName;
 		const units = await syncPOVariantUnits(variantId, force);
 		if (units === null) return;
-		if (poForm.items[itemIndex]?.variantId === variantId && !poVariantUnitsError[variantId]) {
-			const selected = units.find((unit) => unit.name === item.unitName) ?? units[0];
-			if (selected && (!item.unitName || !units.some((unit) => unit.name === item.unitName))) {
-				item.unitName = selected.name;
-				item.unitFactor = selected.factor;
-			}
+		const currentItem = poForm.items[itemIndex];
+		if (
+			currentItem?.variantId !== variantId ||
+			currentItem.unitName !== requestedUnitName ||
+			poVariantUnitsError[variantId]
+		) return;
+		// Unit đã chọn nhưng không còn trong detail mới nhất → clear, không tự chọn Unit khác.
+		if (requestedUnitName && !units.some((unit) => unit.name === requestedUnitName)) {
+			currentItem.unitName = undefined;
+			currentItem.unitFactor = undefined;
+			return;
+		}
+		// Chỉ tự chọn Unit đầu tiên khi item chưa từng có lựa chọn.
+		if (!currentItem.unitName && units[0]) {
+			currentItem.unitName = units[0].name;
+			currentItem.unitFactor = units[0].factor;
 		}
 	}
 	async function changePOItemVariant(itemIndex: number) {
@@ -3984,47 +4028,65 @@
 	// B47 (m19661): sửa PO draft — fetch chi tiết (list không trả items) rồi fill form.
 	// PO đã nhận/huỷ (khác draft) không sửa được → toast lỗi server.
 	async function openPOEditModal(row: PurchaseOrderRow) {
-		if (!row._id || !encryptionKeys) return;
+		const poId = row._id;
+		if (!poId || !encryptionKeys) return;
+		poSubmitSequence += 1;
+		poSubmitting = false;
+		poEditLoadedId = null;
+		poReviewDisplay = false;
+		poReviewError = undefined;
 		poError = undefined;
 		poEditMode = 'edit';
-		poEditId = row._id;
+		poEditId = poId;
 		poOriginalCode = row.poCode ?? '';
+		// Reset form ngay để tránh hiển thị dữ liệu cũ trong lúc tải.
+		poForm = { poCode: '', supplierId: '', branchId: '', expectedAt: '', items: [] };
 		poModalDisplay = true;
+		// Mỗi lần mở form có một sequence: response về sau không được ghi đè form mới hơn.
+		const requestId = ++poEditRequestSequence;
 		try {
 			const response = await encryption.fetchSecure(
 				'/api/admin/purchase-orders/get',
-				{ method: 'POST', body: { poId: row._id } },
+				{ method: 'POST', body: { poId } },
 				encryptionKeys
 			);
-			if (response.ok) {
-				const po = (response.data ?? {}) as Record<string, unknown>;
-				poForm = {
-					poCode: (po.poCode as string) ?? '',
-					supplierId: (po.supplierId as string) ?? '',
-					branchId: (po.branchId as string) ?? '',
-					expectedAt: (po.expectedAt as string) ?? '',
-					items: (Array.isArray(po.items) ? po.items : []).map((it: Record<string, unknown>) => ({
-						variantId: (it.variantId as string) ?? '',
-						quantity: Number(it.quantity) || 1,
-						unitCost: Number(it.unitCost) || 0,
-						unitName: str(it.unitName).trim() || undefined,
-						unitFactor: Number(it.unitFactor) > 0 ? Number(it.unitFactor) : undefined,
-						lotNumber: (it.lotNumber as string) ?? undefined,
-						expiresAt: (it.expiresAt as string) ?? undefined
-					}))
-				};
-			} else {
+			// Response lạc hậu (đã mở form khác / đóng form) → bỏ qua hoàn toàn.
+			if (poEditRequestSequence !== requestId) return;
+			if (!response.ok) {
 				poError = resolveServerMessage(response.message, lang, pageContents.toasts.requestFailed);
+				return;
 			}
+			const po = (response.data ?? {}) as Record<string, unknown>;
+			poForm = {
+				poCode: (po.poCode as string) ?? '',
+				supplierId: (po.supplierId as string) ?? '',
+				branchId: (po.branchId as string) ?? '',
+				expectedAt: (po.expectedAt as string) ?? '',
+				items: (Array.isArray(po.items) ? po.items : []).map((it: Record<string, unknown>) => ({
+					variantId: (it.variantId as string) ?? '',
+					quantity: Number(it.quantity) || 1,
+					unitCost: Number(it.unitCost) || 0,
+					unitName: str(it.unitName).trim() || undefined,
+					unitFactor: Number(it.unitFactor) > 0 ? Number(it.unitFactor) : undefined,
+					lotNumber: (it.lotNumber as string) ?? undefined,
+					expiresAt: (it.expiresAt as string) ?? undefined
+				}))
+			};
+			// Chỉ response thành công và còn hiệu lực mới được phép mở khoá Save.
+			poEditLoadedId = poId;
 		} catch (err) {
+			if (poEditRequestSequence !== requestId) return;
+			poEditLoadedId = null;
 			poError = pageContents.toasts.requestFailed[lang];
 			if (import.meta.env.DEV) console.error('[admin/suppliers] fetch PO for edit failed:', err);
+			return;
 		}
+		if (poEditRequestSequence !== requestId || poEditLoadedId !== poId) return;
 		for (const variantId of new Set(poForm.items.map((item) => item.variantId).filter(Boolean))) void syncPOVariantUnits(variantId);
 		void loadVariantOptions();
 		void (async () => {
 			await tick();
-			poCloseGuard.markClean();
+			if (poEditRequestSequence === requestId && poEditLoadedId === poId) poCloseGuard.markClean();
 		})();
 	}
 
@@ -4127,6 +4189,9 @@
 			return;
 		}
 		const isEdit = poEditMode === 'edit' && !!poEditId;
+		// Chốt operation trước await để loại response lạc hậu.
+		const submitOpId = ++poSubmitSequence;
+		const submittedEditId = poEditLoadedId;
 		poSubmitting = true;
 		poReviewError = undefined;
 		try {
@@ -4138,9 +4203,7 @@
 				items: poForm.items.map((item) => ({
 					variantId: item.variantId,
 					quantity: Number(item.quantity),
-					// B50 (m21047): giá nhập dự kiến (fill từ PO gần nhất — user sửa được)
 					unitCost: Number(item.unitCost) || 0,
-					// B50: đơn vị nhập (tuỳ chọn) — server lưu nguyên trạng
 					unitName: str(item.unitName).trim() || undefined,
 					unitFactor: Number(item.unitFactor) > 0 ? Number(item.unitFactor) : undefined,
 					lotNumber: str(item.lotNumber).trim() || undefined,
@@ -4152,12 +4215,12 @@
 				isEdit ? '/api/admin/purchase-orders/update' : '/api/admin/purchase-orders/create',
 				{
 					method: 'POST',
-					// B47: edit — patch field PO (server whitelist PO_ADMIN_SAFE_FIELDS,
-					// chỉ draft được sửa — status khác trả poNotReceivable).
 					body: isEdit ? { poId: poEditId, patch: payload } : payload
 				},
 				encryptionKeys
 			);
+			// Response lạc hậu (đã submit mới / chuyển PO / đóng form) → bỏ qua.
+			if (poSubmitSequence !== submitOpId || poEditLoadedId !== submittedEditId) return;
 			poSubmitting = false;
 			if (response.ok) {
 				showToast(
@@ -4175,6 +4238,7 @@
 				poReviewError = resolveServerMessage(response.message, lang, isEdit ? pageContents.toasts.poUpdateFailed : pageContents.toasts.poFailed);
 			}
 		} catch (err) {
+			if (poSubmitSequence !== submitOpId || poEditLoadedId !== submittedEditId) return;
 			poSubmitting = false;
 			poReviewError = resolveServerMessage(undefined, lang, pageContents.toasts.requestFailed);
 			if (import.meta.env.DEV) console.error('[admin/suppliers] submit PO failed:', err);
@@ -6460,7 +6524,7 @@
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemQuantity[lang]}<span class="color-[var(--error)]">*</span></span>
 									<Input class="po-item-num" type="number" value={item.quantity > 0 ? String(item.quantity) : ''} disabled={poSubmitting} placeholder={pageContents.poModal.itemQuantity[lang]}
-						  events={[{ events: { focus() { item.quantity = 0; }, input(e) { const event = e as CustomEvent<{ value?: string }>; item.quantity = Number(event.detail?.value ?? 0); } } }]} />
+						  events={[{ events: { focus() { item.quantity = 0; }, input(e) { const event = e as CustomEvent<{ value?: string }>; const raw = event.detail?.value ?? (event.target instanceof HTMLInputElement ? event.target.value : ''); item.quantity = Number(raw || 0); } } }]} />
 									</div>
 								<!-- B50 (m21047): đơn vị nhập — gợi ý từ units variant, cho gõ mới -->
 								<div class="po-item-field">
@@ -6499,7 +6563,7 @@
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemExpectedCost[lang]}</span>
 									<Input class="po-item-num" type="number" value={item.unitCost > 0 ? String(item.unitCost) : ""} disabled={poSubmitting} placeholder={pageContents.poModal.itemExpectedCost[lang]}
-						  events={[{ events: { input(e) { const event = e as CustomEvent<{ value?: string }>; const v = Number(event.detail?.value ?? ''); item.unitCost = Number.isFinite(v) && v > 0 ? v : 0; } } }]} />
+						  events={[{ events: { input(e) { const event = e as CustomEvent<{ value?: string }>; const raw = event.detail?.value ?? (event.target instanceof HTMLInputElement ? event.target.value : ''); const v = Number(raw); item.unitCost = Number.isFinite(v) && v > 0 ? v : 0; } } }]} />
 									</div>
 								<!-- B49 (chain B): input unitCost ĐÃ LOẠI BỎ khỏi form (giữ trong type = 0) -->
 								<div class="po-item-field">

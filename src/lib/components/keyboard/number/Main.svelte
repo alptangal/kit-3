@@ -21,7 +21,7 @@
 			if (oy === 'auto' || oy === 'scroll') return node;
 			node = node.parentElement;
 		}
-		return null;
+		return document.scrollingElement as HTMLElement | null;
 	}
 
 	let activeScroller: HTMLElement | null = null;
@@ -51,21 +51,23 @@
 		}
 		if (!activeScroller) return;
 
-		// Luôn tính từ padding nền, không cộng dồn phần bù của lần sync trước.
-		const keyboardHeight = configs.ref.offsetHeight;
-		const roomPadding = Math.max(basePaddingBottom, keyboardHeight + OFFSET);
+		// Room tuyệt đối theo padding nền: đủ để input cuối cùng vượt qua bàn phím
+		// và giữ khoảng cách mục tiêu, không reset rồi cộng dồn bù giữa các lần sync.
+		const roomPadding = Math.max(
+			basePaddingBottom,
+			configs.ref.offsetHeight + BOTTOM_TARGET_OFFSET + OFFSET
+		);
 		activeScroller.style.paddingBottom = `${roomPadding}px`;
-		const keyboardTop = configs.ref.getBoundingClientRect().top;
-		const targetBottom = target.getBoundingClientRect().bottom;
-		const needed = targetBottom - (keyboardTop - BOTTOM_TARGET_OFFSET);
-		// Chỉ cuộn input bị che lên; không kéo input đang nhìn thấy xuống.
-		if (needed > 1) {
-			activeScroller.scrollTop += needed;
-			const remaining = target.getBoundingClientRect().bottom - (keyboardTop - BOTTOM_TARGET_OFFSET);
-			if (remaining > 1) {
-				activeScroller.style.paddingBottom = `${roomPadding + remaining + OFFSET}px`;
-				activeScroller.scrollTop += remaining;
-			}
+
+		// Điều chỉnh theo sai số thực sau mỗi bước; hỗ trợ cả input quá thấp và quá cao.
+		// Giới hạn vòng lặp đề phòng layout phụ thuộc scroll hoặc scroller đã chạm biên.
+		for (let attempt = 0; attempt < 4; attempt++) {
+			const desiredTop = configs.ref.getBoundingClientRect().top - BOTTOM_TARGET_OFFSET;
+			const remaining = target.getBoundingClientRect().bottom - desiredTop;
+			if (Math.abs(remaining) <= 1) break;
+			const before = activeScroller.scrollTop;
+			activeScroller.scrollTop += remaining;
+			if (Math.abs(activeScroller.scrollTop - before) < 0.5) break;
 		}
 	}
 
@@ -95,19 +97,16 @@
 						positionActive = true;
 						void tick().then(scheduleSync);
 						window.visualViewport?.addEventListener('resize', scheduleSync);
-						window.visualViewport?.addEventListener('scroll', scheduleSync);
 						window.addEventListener('resize', scheduleSync);
 						window.addEventListener('orientationchange', scheduleSync);
-						window.addEventListener('scroll', scheduleSync, true);
+						// Chỉ đồng bộ khi target/layout thay đổi, không kéo ngược thao tác cuộn thủ công.
 						return () => {
 							positionActive = false;
 							if (syncRaf) cancelAnimationFrame(syncRaf);
 							syncRaf = 0;
 							window.visualViewport?.removeEventListener('resize', scheduleSync);
-							window.visualViewport?.removeEventListener('scroll', scheduleSync);
 							window.removeEventListener('resize', scheduleSync);
 							window.removeEventListener('orientationchange', scheduleSync);
-							window.removeEventListener('scroll', scheduleSync, true);
 							restoreScrollRoom();
 						};
 					},

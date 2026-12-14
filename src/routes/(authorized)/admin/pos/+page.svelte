@@ -804,11 +804,13 @@
 			},
 			ref: cashInputRef
 		};
+		numberKeyboardState.syncVersion += 1;
 	}
 
 	function closeNumpad() {
 		showNumpad = false;
 		numberKeyboardState.target = null;
+		numberKeyboardState.syncVersion += 1;
 	}
 
 	$effect(() => {
