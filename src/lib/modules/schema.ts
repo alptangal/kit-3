@@ -67,6 +67,8 @@ const collectionsName = [
 	// Phase 7 — Omnichannel sales sync (bán hàng đa kênh: Shopee/TikTok/Lazada/...)
 	'channel_accounts',
 	'channel_orders',
+	// Unit catalog — danh mục đơn vị tính dùng chung giữa các variant (system-wide)
+	'units',
 	// Serial/IMEI tracking — hàng có mã định danh từng chiếc (SIM nhiều serial, điện thoại nhiều IMEI)
 	'serial_numbers',
 	// Lịch sử truy cập user (page/router analytics)
@@ -428,7 +430,10 @@ export const collectionSchemas = {
 		fields: {
 			productId: { type: 'string', searchable: true, sortable: false, selectable: true },
 			sku: { type: 'string', searchable: true, sortable: false, selectable: true }, // duy nhất, vd "AT-S-DO"
-			barcode: { type: 'string', searchable: true, sortable: false, selectable: true },
+			barcode: { type: 'string', searchable: true, sortable: false, selectable: true }, // legacy: mã đầu tiên của barcodes
+			barcodes: { type: 'array', searchable: false, sortable: false, selectable: true },
+			unitId: { type: 'string', searchable: true, sortable: false, selectable: true },
+			unitName: { type: 'string', searchable: true, sortable: false, selectable: true },
 
 			// Cặp thuộc tính xác định biến thể này — vd { size: "S", color: "đỏ" }
 			// Lưu dạng object phẳng thay vì array để query trực tiếp WHERE attributes.size = "S"
@@ -464,6 +469,17 @@ export const collectionSchemas = {
 			attributeTypeName: { type: 'string', searchable: true, sortable: false, selectable: true }, // "size"
 			value: { type: 'string', searchable: true, sortable: false, selectable: true }, // "S"
 			createdAt: { type: 'date', searchable: false, sortable: false, selectable: true }
+		}
+	},
+
+	// Danh mục Unit dùng chung; Variant giữ factor/barcode theo từng VariantUnit.
+	units: {
+		fields: {
+			name: { type: 'string', searchable: true, sortable: true, selectable: true },
+			status: { type: 'string', searchable: true, sortable: true, selectable: true },
+			createdAt: { type: 'date', searchable: true, sortable: true, selectable: true },
+			updatedAt: { type: 'date', searchable: true, sortable: true, selectable: true },
+			deletedAt: { type: 'date', searchable: false, sortable: false, selectable: false }
 		}
 	},
 
@@ -1533,6 +1549,7 @@ export type InferCollection<CN extends CollectionName> = {
 export type User = InferCollection<'users'>;
 export type Product = InferCollection<'products'>;
 export type ProductVariant = InferCollection<'product_variants'>;
+export type Unit = InferCollection<'units'>;
 export type Category = InferCollection<'categories'>;
 export type Brand = InferCollection<'brands'>;
 export type InventoryStock = InferCollection<'inventory_stock'>;
@@ -1558,9 +1575,12 @@ export type ApiKey = InferCollection<'api_keys'>;
  * - price: giá bán theo đơn vị đó (tuỳ chọn — thiếu thì UI tính từ price base × factor).
  */
 export interface VariantUnit {
+	/** Tham chiếu Unit catalog; vắng mặt = Unit local của dữ liệu cũ. */
+	unitId?: string | null;
 	name: string;
 	factor: number;
 	price?: number | null;
+	barcodes: string[];
 }
 
 // const collectionSchemasVault = {

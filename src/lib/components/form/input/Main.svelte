@@ -1038,11 +1038,11 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 										const event = e as CustomEvent<string>;
 										event.preventDefault();
 										const key = event.detail as NumberKeyAllowed;
-										const inputRef = configs.input.number.ref;
+										const inputRef = configs.input.number.ref instanceof HTMLInputElement ? configs.input.number.ref : null;
 										const selectionStart = inputRef?.selectionStart ?? undefined;
 										const selectionEnd = inputRef?.selectionEnd ?? selectionStart;
 										if (selectionStart !== undefined && selectionEnd !== selectionStart && !['ac', 'del', '='].includes(key)) {
-											value = value.slice(0, selectionStart) + key + value.slice(selectionEnd);
+											value = (value ?? '').slice(0, selectionStart) + key + (value ?? '').slice(selectionEnd);
 											configs.status.currentCursor = selectionStart + 1;
 											return;
 										}
@@ -2364,6 +2364,9 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 		untrack(() => {
 			previousCodes = current;
 		});
+		barcodeCodesRevision += 1;
+		barcodeComponentGeneration += 1;
+		barcodeValidationBusy = false;
 		if (_codesJustReset) {
 			// Vừa reset programmatic → bỏ qua trigger này (mirror file discipline)
 			_codesJustReset = false;
@@ -2773,13 +2776,49 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 		});
 	}
 
-	function addBarcode(raw: string) {
-		if (configs.disabled || !raw?.trim()) return;
-		const code = raw.trim();
+	let barcodeValidationBusy = $state(false);
+	let barcodeValidationSequence = 0;
+	let barcodeComponentAlive = true;
+	let barcodeComponentGeneration = 0;
+	let barcodeCodesRevision = 0;
+	async function validateBarcode(code: string, previousCode?: string): Promise<boolean> {
+		if (!props.validateCode) return true;
+		const operation = ++barcodeValidationSequence;
+		const revision = barcodeCodesRevision;
+		const generation = barcodeComponentGeneration;
+		barcodeValidationBusy = true;
+		try {
+			const result = await props.validateCode(code, previousCode);
+			if (operation !== barcodeValidationSequence || generation !== barcodeComponentGeneration || !barcodeComponentAlive || barcodeCodesRevision !== revision) return false;
+			if (result !== true && browser) {
+				client.browser?.toasts?.create({
+					title: typeof result === 'string' ? result : `Không thể thêm mã "${code}"`,
+					color: 'error'
+				});
+			}
+			return result === true;
+		} catch {
+			if (operation === barcodeValidationSequence && generation === barcodeComponentGeneration && barcodeComponentAlive && barcodeCodesRevision === revision && browser) {
+				client.browser?.toasts?.create({ title: `Không thể kiểm tra mã "${code}". Vui lòng thử lại.`, color: 'error' });
+			}
+			return false;
+		} finally {
+			if (operation === barcodeValidationSequence) barcodeValidationBusy = false;
+		}
+	}
+	async function submitBarcodeInput() {
+		const raw = barcodeInput.trim();
+		if (!raw || barcodeValidationBusy) return;
+		if (await addBarcode(raw)) barcodeInput = '';
+	}
+
+	async function addBarcode(raw: string): Promise<boolean> {
+		if (configs.disabled || !raw?.trim()) return false;
+		const code = raw.trim().toUpperCase();
 		// Yêu cầu (6): trùng → toast + animate card (bounce/rung/tỏa sáng), KHÔNG
 		// thêm bản sao. Toast qua store global (ToastWrapper root layout) —
 		// mirror pattern admin pages dùng client.browser?.toasts?.create().
-			if ((codes ?? []).includes(code)) {
+		if ((codes ?? []).includes(code)) {
 			if (browser) {
 				client.browser?.toasts?.create({
 					title: `Mã "${code}" đã tồn tại trong danh sách`,
@@ -2789,13 +2828,21 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 				// Touch feedback trùng mã (warning — nhịp ngắn 40ms, song song toast)
 				vibratePattern('warning');
 			}
-			return;
+			return false;
+		}
+		if (!(await validateBarcode(code))) return false;
+		// Không ghi đè thay đổi khác có thể đến trong lúc chờ lookup server.
+		if ((codes ?? []).includes(code)) {
+			triggerDupFlash(code);
+			return true;
 		}
 		_codesJustReset = false;
+		barcodeCodesRevision += 1;
 		codes = [...(codes ?? []), code]; // gán array MỚI (kỷ luật $bindable)
 		// Yêu cầu (4): Enter/click nút add → nút add flash (pulse ring + glow +
 		// shake ~600ms) rồi tự bỏ class — guard nhiều lần gõ liên tiếp.
 		if (browser) triggerAddFlash();
+		return true;
 	}
 
 	// Flash animation nút add — 1 timer dùng chung: gõ liên tiếp → reset timer
@@ -2819,12 +2866,14 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 	function removeBarcode(raw: string) {
 		if (configs.disabled) return;
 		_codesJustReset = false;
+		barcodeCodesRevision += 1;
 		codes = (codes ?? []).filter((x) => x !== raw);
 	}
 
 	function toggleCodeSelected(raw: string) {
 		if (configs.disabled) return;
 		_codesJustReset = false;
+		barcodeCodesRevision += 1;
 		selectedCodes = selectedCodes.includes(raw)
 			? selectedCodes.filter((x) => x !== raw)
 			: [...selectedCodes, raw];
@@ -2833,6 +2882,7 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 	function removeSelectedCodes() {
 		if (configs.disabled || !hasCodeSelection) return;
 		_codesJustReset = false;
+		barcodeCodesRevision += 1;
 		const removed = selectedCodes;
 		selectedCodes = [];
 		// Duy nhất 1 lần gán codes mới — 1 run validation (không burst)
@@ -2850,6 +2900,7 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 	function toggleAllCodesSelected() {
 		if (configs.disabled || !selectDeleteOnDerived) return;
 		_codesJustReset = false;
+		barcodeCodesRevision += 1;
 		selectedCodes = allCodesSelected ? [] : [...(codes ?? [])];
 	}
 
@@ -2866,6 +2917,7 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 		}
 		if (configs.disabled) return;
 		_codesJustReset = false;
+		barcodeCodesRevision += 1;
 		selectedCodes = [];
 		codes = [];
 	}
@@ -2896,16 +2948,28 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 		requestAnimationFrame(() => editCodeEl?.focus());
 	}
 	function commitEditCode() {
-		if (editingCodeIndex < 0) return;
-		const next = editingCodeValue.trim();
-		if (next && next !== (codes ?? [])[editingCodeIndex]) {
-			_codesJustReset = false;
-			const list = (codes ?? []).slice();
-			list[editingCodeIndex] = next;
-			codes = list; // gán array MỚI
-		}
+		const index = editingCodeIndex;
+		if (index < 0) return;
+		const previous = (codes ?? [])[index];
+		const next = editingCodeValue.trim().toUpperCase();
 		editingCodeIndex = -1;
 		editingCodeValue = '';
+		if (!next || next === previous) return;
+		if ((codes ?? []).includes(next)) {
+			if (browser) client.browser?.toasts?.create({ title: `Mã "${next}" đã tồn tại trong danh sách`, color: 'warning' });
+			triggerDupFlash(next);
+			return;
+		}
+		void (async () => {
+			if (!(await validateBarcode(next, previous))) return;
+			const currentIndex = (codes ?? []).indexOf(previous ?? '');
+			if (currentIndex < 0 || (codes ?? []).includes(next)) return;
+			_codesJustReset = false;
+			barcodeCodesRevision += 1;
+			const list = (codes ?? []).slice();
+			list[currentIndex] = next;
+			codes = list;
+		})();
 	}
 	function cancelEditCode() {
 		editingCodeIndex = -1;
@@ -3085,16 +3149,21 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 			: results;
 		if (valid.length === 0) return;
 		if (valid.length === 1) {
-			// Single: thêm thẳng + beep 1 nốt + đóng overlay. Dedup: cùng mã liên
-			// tiếp (loop 300ms quét 2 lần trước khi đóng) → beep đúng 1 lần.
+			// Single: chỉ beep/đóng overlay sau khi mã qua kiểm tra và đã được thêm.
+			// Dedup: cùng mã liên tiếp (loop 300ms quét 2 lần trước khi đóng).
 			const raw = valid[0].rawValue;
 			if (raw === lastDetectedRaw) return;
 			lastDetectedRaw = raw;
-			if (beepOnDerived) playBeep('single');
-			// Touch feedback song song beep (mobile tắt tiếng vẫn rung)
-			vibratePattern('single');
-			addBarcode(raw);
-			closeScan();
+			if (barcodeValidationBusy) return;
+			void (async () => {
+				if (!(await addBarcode(raw))) {
+					lastDetectedRaw = undefined;
+					return;
+				}
+				if (beepOnDerived) playBeep('single');
+				vibratePattern('single');
+				closeScan();
+			})();
 		} else {
 			// Multiple: freeze frame + bounding box overlay + beep 2 nốt (cấp cao
 			// hơn) NGAY khi freeze — báo hiệu cần chọn. Vùng chọn click → beep
@@ -3132,11 +3201,16 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 	}
 
 	function pickScanResult(r: BarcodeDetectorResult) {
-		if (beepOnDerived) playBeep('single');
-		// Chọn 1 mã từ multi-region — vibrate single như detect thường
-		vibratePattern('single');
-		addBarcode(r.rawValue);
-		closeScan();
+		if (barcodeValidationBusy) return;
+		void (async () => {
+			if (!(await addBarcode(r.rawValue))) {
+				lastDetectedRaw = undefined;
+				return;
+			}
+			if (beepOnDerived) playBeep('single');
+			vibratePattern('single');
+			closeScan();
+		})();
 	}
 
 	/** Map bounding box (video coords) → % vị trí trên overlay (object-fit cover). */
@@ -3217,9 +3291,10 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 				: results;
 			if (valid.length === 1) {
 				// Single: thêm thẳng + beep + đóng (không mở overlay) — mirror detectFrame
-				if (beepOnDerived) playBeep('single');
-				vibratePattern('single');
-				addBarcode(valid[0].rawValue);
+				if (await addBarcode(valid[0].rawValue)) {
+					if (beepOnDerived) playBeep('single');
+					vibratePattern('single');
+				}
 			} else if (valid.length > 1) {
 				// Multiple: mở overlay mode 'import' + freeze canvas vẽ ảnh + regions
 				importImgW = img.naturalWidth || 1;
@@ -3283,6 +3358,9 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 		if (configs.type == 'password') configs.input.password.value = undefined;
 		// type='barcode': dọn camera stream/timer khi unmount (đóng overlay)
 		if (configs.type == 'barcode') {
+			barcodeComponentAlive = false;
+			barcodeComponentGeneration += 1;
+			barcodeValidationSequence += 1;
 			closeScan();
 			fullscreenChangeCleanup?.();
 			fullscreenChangeCleanup = undefined;
@@ -3713,6 +3791,7 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 				placeholder={placeholderDerived}
 				id={inputId}
 				data-test="input-barcode-input"
+				aria-busy={barcodeValidationBusy}
 				bind:value={barcodeInput}
 				// bind ref vào configs.input.text (mirror text/number/currency) —
 				// configs.focus() focus được input thật (click vào root ngoài input),
@@ -3720,8 +3799,7 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 				bind:this={configs.input.text.ref}
 				onkeydown={(e) => {
 					if (e.key === 'Enter') {
-						addBarcode(barcodeInput);
-						barcodeInput = '';
+						void submitBarcodeInput();
 					}
 				}}
 				{@attach handleEvents(configs.input.text.event)}
@@ -3793,10 +3871,10 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 						size="sm"
 						aspect-square
 						class={addFlash ? 'input-barcode-add barcode-add-flash' : 'input-barcode-add'}
+						disabled={barcodeValidationBusy}
 						aria-label="Thêm mã đã nhập"
 						onclick={() => {
-							addBarcode(barcodeInput);
-							barcodeInput = '';
+							void submitBarcodeInput();
 						}}
 					>
 						<Icon icon="lucide:plus" class="input-barcode-icon" />

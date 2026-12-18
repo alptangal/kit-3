@@ -68,6 +68,9 @@
 		price?: number;
 		costPrice?: number;
 		productId?: string;
+		barcode?: string | null;
+		barcodes?: string[];
+		units?: Array<{ barcodes?: string[] }>;
 	}
 
 	interface ReceiptImage {
@@ -1659,6 +1662,10 @@
 			}
 		}
 	});
+	function variantOwnsBarcode(variant: VariantOption, code: string): boolean {
+		const normalized = code.trim().toUpperCase();
+		return [...(variant.barcodes ?? []), ...(variant.barcode ? [variant.barcode] : []), ...(variant.units ?? []).flatMap((unit) => unit.barcodes ?? [])].some((value) => value.trim().toUpperCase() === normalized);
+	}
 	async function scanQuickBarcode(it: QuickItem, code: string) {
 		if (!code || !encryptionKeys) return;
 		try {
@@ -1670,7 +1677,7 @@
 			if (!response.ok) return;
 			const data = response.data as { items?: VariantOption[] } | undefined;
 			const results = data?.items ?? [];
-			const hit = results.find((v) => (v as VariantOption & { barcode?: string }).barcode === code) ?? results[0];
+			const hit = results.find((v) => variantOwnsBarcode(v, code));
 			if (hit) {
 				// variant scan được có thể ngoài trang 1 variantOptions (load theo
 				// mode) — merge vào để Select render label đúng thay vì raw id.
@@ -1999,12 +2006,12 @@
 		if (!code || !encryptionKeys) return;
 		await searchItemVariants(it.key, code);
 		const results = itemSearchState[it.key]?.results ?? [];
-		const hit = results.find((v) => (v as VariantOption & { barcode?: string }).barcode === code) ?? results[0];
+		const hit = results.find((v) => variantOwnsBarcode(v, code));
 		if (hit) {
 			addFullItemFromVariant(hit);
 		} else {
 			showToast(pageContents.fullModal.barcodeNotFound[lang], 'warning');
-			newVariantBarcode = code;
+			newVariantBarcode = code.trim().toUpperCase();
 			newProductName = code;
 			createSectionOpen = true;
 		}
@@ -2349,7 +2356,7 @@
 	let entityStatus = $state('');
 	let entityDisplayName = $state('');
 	let entitySku = $state('');
-	let entityBarcode = $state('');
+	let entityBarcode = $state<string[]>([]);
 	let entityPrice = $state(0);
 	let entityCostPrice = $state(0);
 
@@ -2381,7 +2388,7 @@
 					} else {
 						entityDisplayName = String(doc.displayName ?? '');
 						entitySku = String(doc.sku ?? '');
-						entityBarcode = String(doc.barcode ?? '');
+						entityBarcode = [...new Set([...(Array.isArray(doc.barcodes) ? doc.barcodes.filter((code): code is string => typeof code === 'string') : []), ...(typeof doc.barcode === 'string' ? [doc.barcode] : [])].map((code) => code.trim().toUpperCase()).filter(Boolean))];
 						entityPrice = Number(doc.price ?? 0);
 						entityCostPrice = Number(doc.costPrice ?? 0);
 					}
@@ -2410,7 +2417,7 @@
 			} else {
 				await encryption.fetchSecure('/api/admin/variants/update', {
 					method: 'POST',
-					body: { documentKey: id, displayName: entityDisplayName, sku: entitySku, barcode: entityBarcode || null, price: entityPrice, costPrice: entityCostPrice || null }
+					body: { documentKey: id, displayName: entityDisplayName, sku: entitySku, barcodes: entityBarcode, price: entityPrice, costPrice: entityCostPrice || null }
 				}, encryptionKeys);
 			}
 			entityEditorDisplay = false;
@@ -2474,7 +2481,7 @@
 	let createVariantDisplay = $state(false);
 	let createVariantName = $state('');
 	let createVariantSku = $state('');
-	let createVariantBarcode = $state('');
+	let createVariantBarcode = $state<string[]>([]);
 	let createVariantCategoryId = $state('');
 	let createVariantSubmitting = $state(false);
 	// dòng quick đang chờ variant mới — tạo xong gán variantId + giá vốn
@@ -2492,7 +2499,7 @@
 			.replace(/[^a-zA-Z0-9]+/g, '')
 			.toUpperCase()
 			.slice(0, 20) || `SKU-${Date.now() % 100000}`;
-		createVariantBarcode = '';
+		createVariantBarcode = [];
 		createVariantCategoryId = '';
 		createVariantTarget = target;
 		createVariantDisplay = true;
@@ -2526,7 +2533,7 @@
 				body: {
 					productId,
 					sku: createVariantSku.trim(),
-					barcode: createVariantBarcode.trim() || undefined,
+					barcodes: createVariantBarcode,
 					displayName: createVariantName.trim(),
 					price: 0,
 					attributes: {}
@@ -4303,7 +4310,7 @@
 					</label>
 					<label class="form-field">
 						<span class="form-label">{pageContents.quickModal.createVariantBarcode[lang]}</span>
-						<input class="admin-input" type="text" bind:value={createVariantBarcode} data-test="create-variant-barcode" />
+						<Input type="barcode" bind:codes={createVariantBarcode} cameraOn importOn updateOn deleteOn data-test="create-variant-barcode" />
 					</label>
 					<div class="form-field">
 						<span class="form-label">{pageContents.quickModal.createVariantCategory[lang]}</span>
@@ -4393,7 +4400,7 @@
 								</div>
 								<div class="form-field">
 									<label class="form-label" for="entity-barcode">{pageContents.entityEditor.barcode[lang]}</label>
-									<input id="entity-barcode" class="admin-input" type="text" bind:value={entityBarcode} />
+									<Input type="barcode" bind:codes={entityBarcode} cameraOn importOn updateOn deleteOn />
 								</div>
 							</div>
 							<div class="form-grid-2">

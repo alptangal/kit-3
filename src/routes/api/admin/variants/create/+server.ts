@@ -17,7 +17,10 @@ export const POST: RequestHandler = async (event) => {
 		const read = await readAdminRequest<{
 			productId: string;
 			sku: string;
-			barcode?: string;
+			barcode?: string | null;
+			barcodes?: string[];
+			unitId?: string | null;
+			unitName?: string | null;
 			attributes: Record<string, string>;
 			displayName: string;
 			price: number;
@@ -25,6 +28,8 @@ export const POST: RequestHandler = async (event) => {
 			weight?: number;
 			trackLot?: boolean;
 			trackExpiry?: boolean;
+			trackSerial?: boolean;
+			units?: import('$modules/schema').VariantUnit[];
 			lowStockThreshold?: number;
 			imageUrl?: string;
 			status?: string;

@@ -159,6 +159,12 @@ export interface InputProps extends BasicProps {
 	 */
 	codes?: string[];
 	/**
+	 * Kiểm tra mã ngoài component trước khi thêm/sửa. Trả true: thêm mã; false:
+	 * giữ nguyên danh sách; string: từ chối và hiển thị thông báo lỗi cụ thể.
+	 * Mã đã có trong chính danh sách được xử lý idempotent trước callback.
+	 */
+	validateCode?: (code: string, previousCode?: string) => boolean | string | Promise<boolean | string>;
+	/**
 	 * Mở camera scan (type='barcode', mặc định false): hiện nút scanner bên phải
 	 * input → click mở overlay camera (video + khung scan + detect loop).
 	 */

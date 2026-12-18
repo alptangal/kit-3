@@ -394,6 +394,7 @@ type POItem = {
   // NSX per-item (mỗi dòng có thể có ngày sản xuất riêng — nhập hàng thực tế
   // mỗi dòng 1 lô NSX khác nhau); rỗng → dùng expiry chung của phiếu.
   manufacturedAt?: string;
+  unitId?: string;
   // Giá vốn hiệu dụng sau phân bổ voucher (tổng tiền thực trả / tổng đơn vị thực nhận
   // kể cả quà tặng) — xem applyVoucherCostAllocation.
   unitCostEffective?: number;
@@ -428,6 +429,7 @@ type QuickPurchaseItem = {
   variantId: string;
   quantity: number;
   unitCost: number;
+  unitId?: string;
   lotNumber?: string;
   expiresAt?: string;
   manufacturedAt?: string;
@@ -458,6 +460,21 @@ export type QuickPurchaseInput = {
   manufacturedDaysAgo?: number;
   expiresInDays?: number;
 };
+
+async function validatePOUnitSnapshots(items: POItem[]): Promise<boolean> {
+  const variantIds = [...new Set(items.map((item) => item.variantId))];
+  const variants = await Promise.all(variantIds.map((id) => cbVariants.document.get({ documentKey: id })));
+  if (variants.some((res) => !res.ok || !res.data || res.data.deletedAt)) return false;
+  for (const item of items) {
+    if (item.unitId === undefined && item.unitName === undefined && item.unitFactor === undefined) continue;
+    if (typeof item.unitId !== 'string' || !item.unitId.trim() || typeof item.unitName !== 'string' || !item.unitName.trim() || !Number.isInteger(item.unitFactor) || Number(item.unitFactor) <= 1) return false;
+    const variant = variants[variantIds.indexOf(item.variantId)]?.data;
+    if (!variant) return false;
+    const unit = (Array.isArray(variant.units) ? variant.units : []).find((candidate) => candidate.unitId === item.unitId && candidate.name === item.unitName && candidate.factor === item.unitFactor);
+    if (!unit) return false;
+  }
+  return true;
+}
 
 export class SupplierService {
   private static async requirePermission(
@@ -1067,6 +1084,9 @@ static async listPurchaseOrders(
     if (!poData.items || poData.items.length === 0) {
       return { success: false, messages: supplierAdminMessages.invalidPOItems };
     }
+    if (!(await validatePOUnitSnapshots(poData.items))) {
+      return { success: false, messages: supplierAdminMessages.invalidPOItems };
+    }
 
     const poId = `${poData.branchId}_${Date.now()}_${Math.random().toString(36).substring(7)}`;
     const now = new Date().toISOString();
@@ -1220,6 +1240,9 @@ static async listPurchaseOrders(
         if (!Number.isFinite(Number(rec.unitCost)) || Number(rec.unitCost) < 0) {
           return { success: false, messages: supplierAdminMessages.invalidPOItems };
         }
+      }
+      if (!(await validatePOUnitSnapshots(items as POItem[]))) {
+        return { success: false, messages: supplierAdminMessages.invalidPOItems };
       }
       updateData.items = items;
     }
@@ -1710,6 +1733,7 @@ static async listPurchaseOrders(
       variantId: item.variantId,
       quantity: Number(item.quantity),
       unitCost: Number(item.unitCost),
+      unitId: item.unitId?.trim() || undefined,
       lotNumber: item.lotNumber?.trim() || undefined,
       expiresAt: item.expiresAt || expiry.expiresAt || undefined,
       manufacturedAt: item.manufacturedAt || expiry.manufacturedAt || undefined,
@@ -1725,6 +1749,10 @@ static async listPurchaseOrders(
 
     // Voucher cấp phiếu: giảm tiền tổng đơn (khuyến mãi từ NCC)
     const poVouchers: PurchaseVoucher[] = (input.vouchers ?? []).filter((v) => v != null);
+
+    if (!(await validatePOUnitSnapshots(items))) {
+      return { success: false, messages: supplierAdminMessages.invalidPOItems };
+    }
 
     // Phân bổ giá vốn sau voucher (unitCostEffective)
     const allocatedItems = this.applyVoucherCostAllocation(items, Number(input.totalCost) || 0, poVouchers);

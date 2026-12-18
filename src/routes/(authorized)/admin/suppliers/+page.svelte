@@ -17,6 +17,11 @@
 	import { resolveServerMessage } from '../_interface';
 	import { recordSearchKeyword, saveDataTablePrefs, getSearchKeywords, userPrefs, saveDraftPref, clearDraftPref, readDraftPref } from '$store/user-prefs.svelte';
 	import { createCloseGuard } from '$modules/close-guard.svelte';
+	import SupplierDetailPanel from '$components/admin/catalog/SupplierDetailPanel.svelte';
+	import ProductDetailPanel from '$components/admin/catalog/ProductDetailPanel.svelte';
+	import VariantDetailPanel from '$components/admin/catalog/VariantDetailPanel.svelte';
+	import { normalizeVariantFormData, type VariantUnitOption, type VariantSubmitResult } from '$components/admin/catalog/variant-form';
+	import type { SupplierDetailLabels } from '$components/admin/catalog/supplier-detail-panel';
 
 	function slugify(value: string) {
 		return value.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -90,6 +95,7 @@
 		lotNumber?: string;
 		expiresAt?: string;
 		// B50 (m21047): đơn vị nhập + hệ số (lưu nguyên trạng — nhận hàng hiểu "48 chai/thùng")
+		unitId?: string;
 		unitName?: string;
 		unitFactor?: number;
 	}
@@ -105,7 +111,7 @@
 		sku?: string;
 		displayName?: string;
 		// B50 (m21047): đơn vị có sẵn của variant + giá nhập dự kiến (server enrich)
-		units?: { name: string; factor: number; price?: number | null }[] | null;
+		units?: { unitId?: string | null; name: string; factor: number; price?: number | null }[] | null;
 		lastPurchaseCost?: number | null;
 		price?: number | null; // B52 (m25115) detail edit
 	}
@@ -419,6 +425,8 @@
 		selectUnit: { vi: 'Chọn đơn vị', en: 'Select Unit' },
 		unitCreateTitle: { vi: 'Tạo đơn vị', en: 'Create unit' },
 		unitCreateName: { vi: 'Tên đơn vị', en: 'Unit name' },
+		unitCreateFactor: { vi: 'Quy đổi theo đơn vị cơ bản', en: 'Conversion to base unit' },
+		unitCreateFactorInvalid: { vi: 'Hệ số phải là số nguyên lớn hơn 1', en: 'Factor must be an integer greater than 1' },
 		unitCreateSave: { vi: 'Tạo', en: 'Create' },
 		unitCreateRequired: { vi: 'Vui lòng nhập tên đơn vị', en: 'Unit name is required' },
 		unitCreateDuplicate: { vi: 'Đơn vị đã tồn tại', en: 'Unit already exists' },
@@ -1819,7 +1827,7 @@
 	const lastPoItemValid = $derived.by(() => {
 		if (poForm.items.length === 0) return true;
 		const last = poForm.items[poForm.items.length - 1];
-		return !!last.variantId && last.quantity !== null && last.quantity !== undefined && (typeof last.quantity !== 'string' || last.quantity.trim() !== '') && Number.isFinite(Number(last.quantity)) && Number(last.quantity) > 0;
+		return !!last.variantId && last.quantity !== null && last.quantity !== undefined && Number.isFinite(Number(last.quantity)) && Number(last.quantity) > 0;
 	});
 
 	// B50 (m21047): nút Save PO disabled khi form invalid — disable thay vì báo lỗi lúc bấm.
@@ -1891,9 +1899,10 @@
 	let poUnitCreateDisplay = $state(false);
 	let poUnitCreateBusy = $state(false);
 	let poUnitCreateName = $state('');
+	let poUnitCreateFactor = $state('2');
 	let poUnitCreateError = $state('');
 	let poUnitCreateIndex = $state(-1);
-	let poUnitCreatePrevious: { unitName?: string; unitFactor?: number } | null = null;
+	let poUnitCreatePrevious: { unitId?: string; unitName?: string; unitFactor?: number } | null = null;
 	let poUnitCreateSequence = 0;
 	let poProductQuickKind = $state<'category' | 'brand'>('category');
 	let poProductQuickDisplay = $state(false);
@@ -1907,23 +1916,9 @@
 	// B60 (m33146): modal variant ĐẦY ĐỦ trong PO form (clone variants page) thay mini
 	// modal 2 trường — form update như trang variants (sku/barcode/price/units/...).
 	let poVariantTarget = $state<Record<string, unknown> | null>(null);
-	let poVariantForm = $state({
-		productId: '',
-		sku: '',
-		barcode: '',
-		attributes: {} as Record<string, string>,
-		displayName: '',
-		price: '',
-		costPrice: '',
-		weight: '',
-		trackLot: false,
-		trackExpiry: false,
-		trackSerial: false,
-		units: [] as Array<{ name: string; factor: string; price: string }>,
-		lowStockThreshold: '',
-		imageUrl: '',
-		status: 'active'
-	});
+	let poVariantForm = $state(normalizeVariantFormData({}));
+	let poVariantPanel: VariantDetailPanel | undefined = $state(undefined);
+	let poCatalogUnits = $state<VariantUnitOption[]>([]);
 	let poVariantErrors = $state<Record<string, string>>({});
 	let variantDetailBusy = $state(false);
 	let variantDetailError = $state<string | undefined>(undefined);
@@ -2133,8 +2128,9 @@
 		poUnitCreateSequence += 1;
 		poUnitCreateBusy = false;
 		poUnitCreateIndex = index;
-		poUnitCreatePrevious = item ? { unitName: item.unitName, unitFactor: item.unitFactor } : null;
+		poUnitCreatePrevious = item ? { unitId: item.unitId, unitName: item.unitName, unitFactor: item.unitFactor } : null;
 		poUnitCreateName = value.trim();
+		poUnitCreateFactor = '2';
 		poUnitCreateError = '';
 		poUnitCreateDisplay = true;
 	}
@@ -2144,6 +2140,7 @@
 		poUnitSelectRefs[index]?.configs?.deleteOption?.(poUnitCreateName.trim());
 		const item = poForm.items[index];
 		if (item && poUnitCreatePrevious) {
+			item.unitId = poUnitCreatePrevious.unitId;
 			item.unitName = poUnitCreatePrevious.unitName;
 			item.unitFactor = poUnitCreatePrevious.unitFactor;
 		}
@@ -2156,8 +2153,13 @@
 		const itemIndex = poUnitCreateIndex;
 		const item = poForm.items[itemIndex];
 		const targetVariantId = item?.variantId;
+		const factor = Number(poUnitCreateFactor);
 		if (!name || !targetVariantId || !encryptionKeys || poUnitCreateBusy) {
 			poUnitCreateError = pageContents.poModal.unitCreateRequired[lang];
+			return;
+		}
+		if (!Number.isInteger(factor) || factor <= 1) {
+			poUnitCreateError = pageContents.poModal.unitCreateFactorInvalid[lang];
 			return;
 		}
 		const operation = ++poUnitCreateSequence;
@@ -2165,19 +2167,24 @@
 		poUnitCreateBusy = true;
 		poUnitCreateError = '';
 		try {
-			// Đọc detail trước: retry sau khi append đã thành công nhưng xác nhận lỗi
-			// sẽ chọn Unit hiện có thay vì append lần nữa.
+			// Catalog Unit là danh mục dùng chung; hệ số quy đổi nằm trên VariantUnit.
+			const catalogResponse = await encryption.fetchSecure('/api/admin/units/create', { method: 'POST', body: { name } }, encryptionKeys);
+			const catalog = (catalogResponse.data as { unit?: { _id: string; name: string } } | undefined)?.unit;
+			if (!catalogResponse.ok || !catalog) {
+				poUnitCreateError = resolveServerMessage(catalogResponse.message, lang, pageContents.poModal.unitCreateFailed);
+				return;
+			}
 			let units = await syncPOVariantUnits(targetVariantId, true);
 			if (!isCurrent()) return;
 			if (units === null || poVariantUnitsError[targetVariantId]) {
 				poUnitCreateError = pageContents.poModal.unitLoadFailed[lang];
 				return;
 			}
-			let confirmed = units.find((unit) => unit.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+			let confirmed = units.find((unit) => unit.unitId === catalog._id || unit.name.toLocaleLowerCase() === name.toLocaleLowerCase());
 			if (!confirmed) {
 				const response = await encryption.fetchSecure('/api/admin/variants/append-unit', {
 					method: 'POST',
-					body: { documentKey: targetVariantId, unit: { name, factor: 1, price: null } }
+					body: { documentKey: targetVariantId, unit: { unitId: catalog._id, name: catalog.name, factor, price: null, barcodes: [] } }
 				}, encryptionKeys);
 				if (!isCurrent()) return;
 				if (!response.ok) {
@@ -2190,7 +2197,7 @@
 					poUnitCreateError = pageContents.poModal.unitLoadFailed[lang];
 					return;
 				}
-				confirmed = units.find((unit) => unit.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+				confirmed = units.find((unit) => unit.unitId === catalog._id || unit.name.toLocaleLowerCase() === name.toLocaleLowerCase());
 			}
 			if (!confirmed) {
 				poUnitCreateError = pageContents.poModal.unitLoadFailed[lang];
@@ -2198,6 +2205,7 @@
 			}
 			const currentItem = poForm.items[itemIndex];
 			if (currentItem?.variantId === targetVariantId) {
+				currentItem.unitId = confirmed.unitId ?? undefined;
 				currentItem.unitName = confirmed.name;
 				currentItem.unitFactor = confirmed.factor;
 			}
@@ -2566,6 +2574,15 @@
 	);
 
 	// ── Modal tạo/sửa nhà cung cấp ──
+	const supplierDetailLabels = $derived.by<SupplierDetailLabels>(() => {
+		const label = pageContents.supplierModal;
+		return {
+			...label,
+			breadcrumbHome: pageContents.title[lang], breadcrumbName: supplierEditMode === 'edit' ? supplierForm.name : null,
+			socialFields: { zalo: label.zalo, telegram: label.telegram, discord: label.discord, facebook: label.facebook, instagram: label.instagram, website: label.website },
+			socialPlaceholders: { zalo: label.zaloPlaceholder, telegram: label.telegramPlaceholder, discord: label.discordPlaceholder, facebook: label.facebookPlaceholder, instagram: label.instagramPlaceholder, website: label.websitePlaceholder }
+		} as SupplierDetailLabels;
+	});
 	function emptySupplierForm() {
 		return {
 			name: '',
@@ -2675,6 +2692,11 @@
 			draftPromptDisplay = true;
 		}
 		supplierForm = emptySupplierForm();
+		const seedName = poSelectPendingSupplier?.seedName?.trim();
+		if (seedName) {
+			supplierForm.name = seedName;
+			poSelectPendingSupplier = null;
+		}
 		supplierAddressBreakdowns = supplierForm.addresses.map((a) => ({
 			province: a.province ?? '',
 			district: a.district ?? '',
@@ -3461,21 +3483,23 @@
 		quickCreateError = undefined;
 	}
 	// Load danh sách product cho quick-create variant (load 1 lần khi mở modal).
-	async function loadQuickCreateProducts() {
-		if (!encryptionKeys || (quickCreateProductsLoaded && quickCreateKind !== 'variant')) return;
+	async function loadQuickCreateProducts(query = ''): Promise<Array<{ value: string; label: string }>> {
+		if (!encryptionKeys || (quickCreateProductsLoaded && quickCreateKind !== 'variant' && !query.trim())) return quickCreateProductOptions;
 		try {
 			const response = await encryption.fetchSecure(
 				'/api/admin/products/list',
-				{ method: 'POST', body: { page: 1, pageSize: 100 } },
+				{ method: 'POST', body: { page: 1, pageSize: 100, search: query.trim() } },
 				encryptionKeys
 			);
 			if (response.ok) {
 				quickCreateProducts = ((response.data as { items?: { _id: string; name?: string }[] } | undefined)?.items ?? []);
 				quickCreateProductsLoaded = true;
+				return quickCreateProductOptions;
 			}
 		} catch (err) {
 			if (import.meta.env.DEV) console.error('[admin/suppliers] load quick-create products failed:', err);
 		}
+		return quickCreateProductOptions;
 	}
 	async function submitQuickCreate() {
 		if (quickCreateBusy || !encryptionKeys || !quickCreateKind) return;
@@ -3602,27 +3626,7 @@
 			if (response.ok) {
 				const detail = (response.data ?? null) as Record<string, unknown> | null;
 				poVariantTarget = detail;
-				poVariantForm = {
-					productId: String(detail?.productId ?? ""),
-					sku: String(detail?.sku ?? ""),
-					barcode: String(detail?.barcode ?? ""),
-					attributes: ((detail?.attributes ?? {}) as Record<string, string>),
-					displayName: String(detail?.displayName ?? ''),
-					price: detail?.price != null ? String(detail.price) : '',
-					costPrice: detail?.costPrice != null ? String(detail.costPrice) : '',
-					weight: detail?.weight != null ? String(detail.weight) : '',
-					trackLot: Boolean(detail?.trackLot),
-					trackExpiry: Boolean(detail?.trackExpiry),
-					trackSerial: Boolean(detail?.trackSerial),
-					units: ((detail?.units ?? []) as Array<{ name: string; factor: number; price?: number | null }>).map((u) => ({
-						name: u.name,
-						factor: String(u.factor),
-						price: u.price != null ? String(u.price) : ''
-					})),
-					lowStockThreshold: detail?.lowStockThreshold != null ? String(detail.lowStockThreshold) : '',
-					imageUrl: String(detail?.imageUrl ?? ''),
-					status: String(detail?.status ?? 'active')
-				};
+				poVariantForm = normalizeVariantFormData(detail ?? {});
 				poVariantErrors = {};
 				if (detail) cachePOVariantUnits(variantDetailId, detail.units);
 				if (poVariantForm.productId && !quickCreateProducts.some((product) => product._id === poVariantForm.productId)) {
@@ -3643,27 +3647,6 @@
 		}
 	}
 
-	// B60: thêm dòng thuộc tính trống (pattern variants addAttribute).
-	function poVariantAddAttribute() {
-		const nextIndex = Object.keys(poVariantForm.attributes).length + 1;
-		poVariantForm.attributes = { ...poVariantForm.attributes, [`attr${nextIndex}`]: '' };
-	}
-
-	// B60: set giá trị thuộc tính (helper — expression inline trong markup gây js_parse_error).
-	function poVariantSetAttr(name: string, v: string) {
-		poVariantForm.attributes = { ...poVariantForm.attributes, [name]: v };
-	}
-
-	// B60: đổi TÊN thuộc tính (giữ giá trị; xoá key cũ).
-	function poVariantRenameAttr(name: string, v: string) {
-		if (v === name) return;
-		const newAttrs = { ...poVariantForm.attributes };
-		const value = newAttrs[name];
-		delete newAttrs[name];
-		if (v) newAttrs[v] = value;
-		poVariantForm.attributes = newAttrs;
-	}
-
 	// B60: validate form variant (productId/sku/displayName required + price >= 0).
 	function poVariantValidate(): boolean {
 		poVariantErrors = {};
@@ -3681,16 +3664,58 @@
 		return Number.isNaN(n) ? undefined : n;
 	}
 
+	async function fetchPOCatalogUnits() {
+		if (!encryptionKeys) return;
+		try {
+			const response = await encryption.fetchSecure('/api/admin/units/list', { method: 'POST', body: {} }, encryptionKeys);
+			const data = response.data as { units?: Array<{ _id: string; name: string }> } | undefined;
+			if (response.ok && Array.isArray(data?.units)) {
+				poCatalogUnits = data.units.map((unit) => ({ value: unit._id, unitId: unit._id, name: unit.name, label: unit.name }));
+			}
+		} catch (err) {
+			if (import.meta.env.DEV) console.error('[admin/suppliers] unit catalog failed:', err);
+		}
+	}
+	async function validatePOVariantBarcodes(result: VariantSubmitResult): Promise<Array<{ code: string; unitKey?: string; message: string }> | undefined> {
+		if (!encryptionKeys) return [{ code: '', message: lang === 'vi' ? 'Phiên mã hoá chưa sẵn sàng.' : 'Encryption is not ready.' }];
+		type Owner = { variantId: string; unitId?: string | null; unitName?: string; ownerType?: 'base' | 'extended'; displayName?: string; sku?: string };
+		const requests: Array<{ code: string; unitKey?: string; current: Owner }> = [];
+		for (const code of result.data.barcodes) requests.push({ code, current: { variantId: variantDetailId ?? '', unitId: null } });
+		for (const unit of result.data.units) {
+			const unitKey = poVariantForm.units.find((item) => (item.unitId || `legacy:${item.name}`) === (unit.unitId || `legacy:${unit.name}`) && Number(item.factor) === unit.factor)?.key;
+			for (const code of unit.barcodes) requests.push({ code, unitKey, current: { variantId: variantDetailId ?? '', unitId: unit.unitId ?? null, unitName: unit.name } });
+		}
+		const conflicts: Array<{ code: string; unitKey?: string; message: string }> = [];
+		await Promise.all(requests.map(async ({ code, unitKey, current }) => {
+			try {
+				const response = await encryption.fetchSecure('/api/admin/barcodes/lookup', { method: 'POST', body: { barcode: code } }, encryptionKeys!);
+				if (response.data?.owners?.length === 0) return;
+				if (!response.ok && !response.data?.owners) throw new Error('Barcode lookup failed');
+				const data = response.data as { owner?: Owner; owners?: Owner[] } | undefined;
+				const owners = [...(data?.owner ? [data.owner] : []), ...(data?.owners ?? [])];
+				const foreign = owners.find((owner) => owner.variantId !== current.variantId || (owner.ownerType ?? (owner.unitId ? 'extended' : 'base')) !== (current.unitId ? 'extended' : 'base') || (current.unitId ? (owner.unitId ?? null) !== current.unitId : false));
+				if (foreign) {
+					const label = foreign.displayName || foreign.sku || foreign.variantId;
+					conflicts.push({ code, unitKey, message: `${lang === 'vi' ? 'Mã đã gắn với' : 'Code already belongs to'} ${label}${foreign.unitName ? ` (${foreign.unitName})` : ''}` });
+				}
+			} catch {
+				conflicts.push({ code, unitKey, message: lang === 'vi' ? 'Không kiểm tra được mã. Vui lòng thử lại.' : 'Unable to verify this code. Please try again.' });
+			}
+		}));
+		return conflicts;
+	}
 	async function submitVariantFullForm() {
-		if (!encryptionKeys || !poVariantTarget || variantDetailBusy) return;
+		if (!encryptionKeys || !poVariantTarget || variantDetailBusy || !poVariantPanel) return;
 		if (!poVariantValidate()) return;
 		variantDetailBusy = true;
 		variantDetailError = undefined;
 		try {
+			const validation = await poVariantPanel.validate();
+			if (!validation.ok) return;
 			const payload = {
 				productId: poVariantForm.productId,
 				sku: poVariantForm.sku,
-				barcode: poVariantForm.barcode,
+				barcodes: validation.data.barcodes,
 				attributes: poVariantForm.attributes,
 				displayName: poVariantForm.displayName,
 				price: poVariantParseNumber(poVariantForm.price) ?? 0,
@@ -3699,13 +3724,9 @@
 				trackLot: poVariantForm.trackLot,
 				trackExpiry: poVariantForm.trackExpiry,
 				trackSerial: poVariantForm.trackSerial,
-				units: poVariantForm.units
-					.filter((u) => u.name.trim() && Number(u.factor) >= 1)
-					.map((u) => ({
-						name: u.name.trim(),
-						factor: Math.max(1, Math.floor(Number(u.factor) || 1)),
-						price: u.price !== '' ? Number(u.price) : null
-					})),
+				units: validation.data.units,
+				unitId: validation.data.unitId ?? null,
+				unitName: validation.data.unitName,
 				lowStockThreshold: poVariantParseNumber(poVariantForm.lowStockThreshold) ?? 0,
 				imageUrl: poVariantForm.imageUrl,
 				status: poVariantForm.status
@@ -3719,6 +3740,7 @@
 				showToast(pageContents.toasts.poVariantUpdated[lang], "success");
 				cachePOVariantUnits(String(poVariantTarget._id), payload.units);
 				variantDetailDisplay = false;
+			await fetchPOCatalogUnits();
 				await loadVariantOptions();
 			} else {
 				variantDetailError = resolveServerMessage(response.message, lang, pageContents.toasts.poVariantUpdateFailed);
@@ -3754,12 +3776,13 @@
 		const seen = new Set<string>();
 		return value.flatMap((raw) => {
 			if (!raw || typeof raw !== 'object') return [];
-			const unit = raw as { name?: unknown; factor?: unknown; price?: unknown };
+			const unit = raw as { unitId?: unknown; name?: unknown; factor?: unknown; price?: unknown };
+			const unitId = typeof unit.unitId === 'string' ? unit.unitId.trim() : '';
 			const name = typeof unit.name === 'string' ? unit.name.trim() : '';
-			if (!name || seen.has(name.toLocaleLowerCase())) return [];
-			seen.add(name.toLocaleLowerCase());
+			if (!name || seen.has(unitId || `name:${name.toLocaleLowerCase()}`)) return [];
+			seen.add(unitId || `name:${name.toLocaleLowerCase()}`);
 			const factor = Number(unit.factor);
-			return [{ name, factor: Number.isFinite(factor) && factor > 0 ? factor : 1, price: typeof unit.price === 'number' ? unit.price : null }];
+			return [{ unitId: unitId || null, name, factor: Number.isFinite(factor) && factor > 0 ? factor : 1, price: typeof unit.price === 'number' ? unit.price : null }];
 		});
 	}
 	function cachePOVariantUnits(variantId: string, value: unknown, expectedSequence?: number) {
@@ -3778,7 +3801,12 @@
 		return units;
 	}
 	function poUnitOptions(variantId: string) {
-		return (poVariantUnitsById[variantId] ?? []).map((unit) => ({ value: unit.name, label: unit.name }));
+		// Khi request mới nhất kết thúc với lỗi, trả danh sách hiển thị rỗng để Select render trạng thái lỗi.
+		// Cache nội bộ (poVariantUnitsById), Unit đã chọn và sequence chống response lạc hậu được giữ nguyên.
+		if (poVariantUnitsLoading[variantId] === false && poVariantUnitsError[variantId] === true) {
+			return [];
+		}
+		return (poVariantUnitsById[variantId] ?? []).map((unit) => ({ value: unit.unitId || `legacy:${unit.name}`, label: unit.name }));
 	}
 	async function syncPOVariantUnits(variantId: string, force = true) {
 		if (!encryptionKeys || !variantId) return null;
@@ -3807,22 +3835,28 @@
 		poUnitSelectIndex = itemIndex;
 		const variantId = item.variantId;
 		const requestedUnitName = item.unitName;
+		const requestedUnitId = item.unitId;
 		const units = await syncPOVariantUnits(variantId, force);
 		if (units === null) return;
 		const currentItem = poForm.items[itemIndex];
 		if (
 			currentItem?.variantId !== variantId ||
 			currentItem.unitName !== requestedUnitName ||
+			currentItem.unitId !== requestedUnitId ||
 			poVariantUnitsError[variantId]
 		) return;
-		// Unit đã chọn nhưng không còn trong detail mới nhất → clear, không tự chọn Unit khác.
-		if (requestedUnitName && !units.some((unit) => unit.name === requestedUnitName)) {
+		// Dữ liệu PO cũ không có unitId: giữ snapshot tên/factor khi conversion đã thay đổi.
+		if (requestedUnitName && !requestedUnitId && !units.some((unit) => unit.name === requestedUnitName)) return;
+		// Unit có ID nhưng không còn thuộc variant → không tự chọn Unit khác.
+		if (requestedUnitId && !units.some((unit) => unit.unitId === requestedUnitId)) {
+			currentItem.unitId = undefined;
 			currentItem.unitName = undefined;
 			currentItem.unitFactor = undefined;
 			return;
 		}
 		// Chỉ tự chọn Unit đầu tiên khi item chưa từng có lựa chọn.
 		if (!currentItem.unitName && units[0]) {
+			currentItem.unitId = units[0].unitId ?? undefined;
 			currentItem.unitName = units[0].name;
 			currentItem.unitFactor = units[0].factor;
 		}
@@ -3833,6 +3867,7 @@
 		const variantId = item.variantId;
 		const variant = variantOptions.find((option) => option._id === variantId);
 		item.unitCost = variant?.lastPurchaseCost ?? 0;
+		item.unitId = undefined;
 		item.unitName = undefined;
 		item.unitFactor = undefined;
 		if (variantId) await loadPOUnitsForItem(itemIndex, true);
@@ -4064,6 +4099,7 @@
 				expectedAt: (po.expectedAt as string) ?? '',
 				items: (Array.isArray(po.items) ? po.items : []).map((it: Record<string, unknown>) => ({
 					variantId: (it.variantId as string) ?? '',
+					unitId: str(it.unitId).trim() || undefined,
 					quantity: Number(it.quantity) || 1,
 					unitCost: Number(it.unitCost) || 0,
 					unitName: str(it.unitName).trim() || undefined,
@@ -4130,7 +4166,7 @@
 		if (poForm.items.length === 0) return pageContents.form.requireItems[lang];
 		for (const item of poForm.items) {
 			// B49 (chain B): bỏ unitCost khỏi validate (giá bỏ khỏi form).
-			if (!item.variantId || item.quantity === null || item.quantity === undefined || (typeof item.quantity === 'string' && item.quantity.trim() === '') || !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0) {
+			if (!item.variantId || item.quantity === null || item.quantity === undefined ||!Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0) {
 				return pageContents.form.requireItem[lang];
 			}
 		}
@@ -4202,6 +4238,7 @@
 				expectedAt: poForm.expectedAt || undefined,
 				items: poForm.items.map((item) => ({
 					variantId: item.variantId,
+					unitId: item.unitId || undefined,
 					quantity: Number(item.quantity),
 					unitCost: Number(item.unitCost) || 0,
 					unitName: str(item.unitName).trim() || undefined,
@@ -4383,7 +4420,7 @@
 		cardFieldIds = prefs?.cardFields?.length ? [...prefs.cardFields] : ['name', 'status', 'contact', 'address'];
 		const { privateKey, publicKey } = await encryption.generateRSAKeyPair();
 		encryptionKeys = { privateKey, publicKey };
-		await Promise.all([loadBranches(), loadSuppliers()]);
+		await Promise.all([loadBranches(), loadSuppliers(), fetchPOCatalogUnits()]);
 		draftHydrated = true; // mở khoá draft auto-save sau khi store đã hydrate từ layout
 	});
 
@@ -5171,419 +5208,8 @@
 						{pageContents.supplierModal.duplicateWarn[lang]}
 					</div>
 				{/if}
-				<div class="form-grid">
-					<div class="form-grid-2">
-							<div data-field="supplier-name">
-						<!-- yêu cầu 1e: dùng Input component (không native input) -->
-						<!-- Batch 15 (m12278-7): badge đỏ "Tên đã tồn tại" cạnh label —
-						     chặn submit khi name = key nghiệp vụ trùng DB -->
-							<TextField name="supplier-name" required>
-								<Label>
-									{pageContents.supplierModal.name[lang]}
-									{#if supplierNameTaken}
-										<span class="supplier-name-check supplier-name-check--taken">{pageContents.supplierModal.nameTaken[lang]}</span>
-									{/if}
-								</Label>
-								<div class="field-icon-wrap">
-									<Input
-										type="text"
-										bind:value={supplierForm.name}
-										disabled={supplierSubmitting}
-										loading={supplierNameChecking}
-										color={supplierSubmitAttempted && !str(supplierForm.name).trim() ? 'error'
-											: ((supplierNameTouched && supplierNameChecked) ? (supplierNameTaken ? 'error' : 'success') : undefined)}
-										class={supplierNameTaken ? 'supplier-name-taken' : ((supplierNameTouched && supplierNameChecked) && !supplierNameChecking ? 'supplier-name-available' : undefined)}
-										data-test="supplier-form-name"
-										events={[{ events: { blur: { handler() { supplierNameTouched = true; } } } }]}
-									/>
-									<Icon class="field-icon" icon={iconify['storefront-outline-rounded']} />
-								</div>
-								{#if supplierSubmitAttempted && !str(supplierForm.name).trim()}
-									<!-- Batch 21: name rỗng khi submit → Description error chuẩn component -->
-									<Description persistent color="error" class="form-hint error-hint">{pageContents.supplierModal.nameRequired[lang]}</Description>
-								{:else if str(supplierForm.name).trim()}
-									{#if supplierNameTouched && supplierNameChecking}
-										<Description persistent class="form-hint">{pageContents.supplierModal.nameChecking[lang]}</Description>
-									{:else if supplierNameTaken}
-										<Description persistent color="error" class="form-hint error-hint">{pageContents.supplierModal.nameTaken[lang]}</Description>
-									{:else if supplierNameTouched && supplierNameChecked && str(supplierForm.name).trim() !== supplierOriginalName.trim()}
-										<!-- Batch 20: ẩn hint xanh khi name === original (mở detail chưa
-										     thao tác → không hiện message validation nào; viền xanh giữ) -->
-										<Description persistent color="success" class="form-hint success-hint">{pageContents.supplierModal.nameAvailable[lang]}</Description>
-									{/if}
-								{/if}
-							</TextField>
-							</div>
-						<TextField name="supplier-contact">
-							<Label>{pageContents.supplierModal.contact[lang]}</Label>
-							<div class="field-icon-wrap">
-								<Input
-									type="text"
-									bind:value={supplierForm.contactPerson}
-									disabled={supplierSubmitting}
-								/>
-								<Icon class="field-icon" icon={iconify['person-outline-rounded']} />
-							</div>
-						</TextField>
-					</div>
-					<!-- ── Hình ảnh multiple (defer batch 3: preview local — chỉ upload
-						     KHI SUBMIT qua uploadPending, tránh rác khi hủy form) ── -->
-					<!-- ── Images: items-block solid (giống address/social, batch6) ── -->
-					<div class="items-block social-group">
-						<span class="items-block__label">{pageContents.supplierModal.images[lang]}</span>
-						<ImageUpload
-							bind:this={supplierImageUpload}
-							images={supplierForm.images}
-							bind:avatarUrl={supplierForm.avatarUrl}
-							disabled={supplierSubmitting}
-							defer
-						/>
-					</div>
-					<!-- ── Phones + emails multiple: items-block solid (giống social) +
-							     Badge STT nền ĐỤC (yêu cầu batch6: hết khuyết bg trái) +
-							     line vertical trục x giữa + label giữa border line. ── -->
-					<div class="items-block form-items-block" data-field="supplier-phones">
-						<span class="items-block__label">{pageContents.supplierModal.phones[lang]}</span>
-						{#each supplierForm.phones as phone, phoneIndex (phoneIndex)}
-							<div class="field-row" class:field-row--dup={(phoneDupCounts.get(str(phone).trim().toLowerCase()) ?? 0) >= 2}>
-								<Badge class="field-row-stt" label={String(phoneIndex + 1)} size="xs" variant="solid" color={(phoneDupCounts.get(str(phone).trim().toLowerCase()) ?? 0) >= 2 ? 'error' : 'primary'} data-test={`supplier-phone-stt-${phoneIndex}`} />
-								<div class="field-icon-wrap">
-									<PhoneInput bind:value={supplierForm.phones[phoneIndex]} placeholder={pageContents.supplierModal.phonePlaceholder[lang]} disabled={supplierSubmitting || (supplierPhoneValid(phoneIndex) && !supplierFieldUnlocked['phone-' + phoneIndex])}
-										color={str(phone).trim() && !PHONE_RE.test(str(phone).trim()) ? 'error' : undefined}
-									/>
-									{#if str(phone).trim() && PHONE_RE.test(str(phone).trim()) && (phoneDupCounts.get(str(phone).trim().toLowerCase()) ?? 0) < 2}
-										<!-- Batch 22 (m00193-2): item hợp lệ → passive field — icon
-										     thành <a> deep-action GỌI NGAY (tel:). Item rỗng/invalid →
-										     icon tĩnh như cũ. -->
-										<a class="field-icon field-icon--action" href={`tel:${str(phone).replace(/[^\d+]/g, '')}`} aria-label={`${pageContents.supplierModal.callAction[lang]} ${str(phone).trim()}`} tabindex={-1} data-action-anchor={'phone-' + phoneIndex}>
-											<Icon icon={iconify['call-outline-rounded']} />
-										</a>
-									{:else}
-										<Icon class="field-icon" icon={iconify['call-outline-rounded']} />
-									{/if}
-									{#if supplierPhoneValid(phoneIndex) && !supplierFieldUnlocked['phone-' + phoneIndex]}
-										<button type="button" class="field-passive-hit" title={pageContents.supplierModal.passiveHint[lang]} aria-label={pageContents.supplierModal.passiveHint[lang]} onclick={(e) => handleSupplierPassiveTap(e, 'phone', phoneIndex)}></button>
-									{/if}
-								</div>
-								<button
-									type="button"
-									class="field-row-remove"
-									aria-label={pageContents.supplierModal.removePhone[lang]}
-									disabled={supplierSubmitting}
-									onclick={() => {
-										supplierForm.phones = supplierForm.phones.filter((_, i) => i !== phoneIndex);
-									}}
-								>✕</button>
-								{#if (phoneDupCounts.get(str(phone).trim().toLowerCase()) ?? 0) >= 2}
-									<span class="field-row-dup-msg">{pageContents.supplierModal.dupPhone[lang]}</span>
-								{:else if str(phone).trim() && !PHONE_RE.test(str(phone).trim())}
-									<!-- Batch 17b: message validate inline như login/register -->
-									<span class="field-row-dup-msg">{pageContents.form.invalidPhone[lang]}</span>
-								{/if}
-							</div>
-						{/each}
-						<!-- Batch 22 (m00193-2): gate CHẶT — MỌI item hiện có phải
-						     non-empty + regex-pass mới cho thêm (kể cả item giữa). -->
-						<button
-							type="button"
-							class="field-add"
-							disabled={supplierSubmitting ||
-								supplierForm.phones.some((p) => {
-									const v = (p ?? '').trim();
-									return !v || !PHONE_RE.test(v) || (phoneDupCounts.get(v.toLowerCase()) ?? 0) >= 2;
-								})}
-							onclick={() => {
-								// Batch10 (m06635-5b): flushSync mount row + focus TRONG gesture
-								// (iOS Safari chỉ mở keyboard khi focus trong user gesture).
-								flushSync(() => {
-									supplierForm.phones = [...supplierForm.phones, ''];
-								});
-								focusLastFieldRow(supplierModalBodyEl, '[data-field="supplier-phones"]');
-							}}
-						>+ {pageContents.supplierModal.addPhone[lang]}</button>
-					</div>
-					<div class="items-block form-items-block" data-field="supplier-emails">
-						<span class="items-block__label">{pageContents.supplierModal.emails[lang]}</span>
-						{#each supplierForm.emails as email, emailIndex (emailIndex)}
-							<div class="field-row" class:field-row--dup={(emailDupCounts.get(str(email).trim().toLowerCase()) ?? 0) >= 2}>
-								<Badge class="field-row-stt" label={String(emailIndex + 1)} size="xs" variant="solid" color={(emailDupCounts.get(str(email).trim().toLowerCase()) ?? 0) >= 2 ? 'error' : 'primary'} data-test={`supplier-email-stt-${emailIndex}`} />
-								<div class="field-icon-wrap">
-									<EmailInput bind:value={supplierForm.emails[emailIndex]} placeholder={pageContents.supplierModal.emailPlaceholder[lang]} disabled={supplierSubmitting || (supplierEmailValid(emailIndex) && !supplierFieldUnlocked['email-' + emailIndex])}
-										color={str(email).trim() && !EMAIL_RE.test(str(email).trim()) ? 'error' : undefined}
-									/>
-									{#if str(email).trim() && EMAIL_RE.test(str(email).trim()) && (emailDupCounts.get(str(email).trim().toLowerCase()) ?? 0) < 2}
-										<!-- Batch 22: passive field — icon thành <a> GỬI EMAIL NGAY
-										     (mailto:). Item rỗng/invalid → icon tĩnh. -->
-										<a class="field-icon field-icon--action" href={`mailto:${str(email).trim()}`} aria-label={`${pageContents.supplierModal.emailAction[lang]} ${str(email).trim()}`} tabindex={-1} data-action-anchor={'email-' + emailIndex}>
-											<Icon icon={iconify['mail-outline-rounded']} />
-										</a>
-									{:else}
-										<Icon class="field-icon" icon={iconify['mail-outline-rounded']} />
-									{/if}
-									{#if supplierEmailValid(emailIndex) && !supplierFieldUnlocked['email-' + emailIndex]}
-										<button type="button" class="field-passive-hit" title={pageContents.supplierModal.passiveHint[lang]} aria-label={pageContents.supplierModal.passiveHint[lang]} onclick={(e) => handleSupplierPassiveTap(e, 'email', emailIndex)}></button>
-									{/if}
-								</div>
-								<button
-									type="button"
-									class="field-row-remove"
-									aria-label={pageContents.supplierModal.removeEmail[lang]}
-									disabled={supplierSubmitting}
-									onclick={() => {
-										supplierForm.emails = supplierForm.emails.filter((_, i) => i !== emailIndex);
-									}}
-								>✕</button>
-								{#if (emailDupCounts.get(str(email).trim().toLowerCase()) ?? 0) >= 2}
-									<span class="field-row-dup-msg">{pageContents.supplierModal.dupEmail[lang]}</span>
-								{:else if str(email).trim() && !EMAIL_RE.test(str(email).trim())}
-									<!-- Batch 17b: message validate inline như login/register -->
-									<span class="field-row-dup-msg">{pageContents.form.invalidEmail[lang]}</span>
-								{/if}
-							</div>
-						{/each}
-						<!-- Batch 22: gate CHẶT như phones — MỌI email non-empty + hợp lệ. -->
-						<button
-							type="button"
-							class="field-add"
-							disabled={supplierSubmitting ||
-								supplierForm.emails.some((e) => {
-									const v = (e ?? '').trim();
-									return !v || !EMAIL_RE.test(v) || (emailDupCounts.get(v.toLowerCase()) ?? 0) >= 2;
-								})}
-							onclick={() => {
-								// Batch10 (m06635-5b): flushSync + focus trong gesture.
-								flushSync(() => {
-									supplierForm.emails = [...supplierForm.emails, ''];
-								});
-								focusLastFieldRow(supplierModalBodyEl, '[data-field="supplier-emails"]');
-							}}
-						>+ {pageContents.supplierModal.addEmail[lang]}</button>
-					</div>
-					<!-- ── Multiple addresses (yêu cầu 1g: BỎ address đơn — block này là duy nhất;
-					     entry đầu = địa chỉ chính cho payload cấp 1) ── -->
-					<div class="items-block social-group" data-field="supplier-addresses">
-						<span class="items-block__label">{pageContents.supplierModal.addresses[lang]}</span>
-						{#each supplierForm.addresses as entry, addrIndex (addrIndex)}
-							<div class="address-entry" class:field-row--dup={(addressDupCounts.get(str(entry.address).trim().toLowerCase()) ?? 0) >= 2}>
-								<div class="address-entry__head">
-									<Badge class="field-row-stt" label={String(addrIndex + 1)} size="xs" variant="solid" color={(addressDupCounts.get(str(entry.address).trim().toLowerCase()) ?? 0) >= 2 ? 'error' : 'primary'} data-test={`supplier-address-stt-${addrIndex}`} />
-									<div class="field-icon-wrap address-label-wrap">
-										<Input
-											type="text"
-											bind:value={entry.label}
-											placeholder={pageContents.supplierModal.addressLabelPlaceholder[lang]}
-											disabled={supplierSubmitting}
-											size="sm"
-										/>
-										{#if addressEntryActionable(addrIndex)}
-											<!-- Batch 22 (m00193-2): entry có địa chỉ + tỉnh → passive
-											     field — icon thành <a target="_blank"> MỞ GOOGLE MAPS
-											     (search query = label + address + chuỗi địa giới). -->
-											<a
-												class="field-icon field-icon--action"
-												href={addressMapsUrl(addrIndex)}
-												target="_blank"
-												rel="noopener noreferrer"
-												aria-label={pageContents.supplierModal.mapAction[lang]}
-												tabindex={-1} data-action-anchor={'address-' + addrIndex}
-											>
-												<Icon icon={iconify['map-pin-outline-rounded']} />
-											</a>
-										{:else}
-											<Icon class="field-icon" icon={iconify['map-pin-outline-rounded']} />
-										{/if}
-									</div>
-									<button
-										type="button"
-										class="field-row-remove"
-										aria-label={pageContents.supplierModal.removeAddress[lang]}
-										disabled={supplierSubmitting}
-										onclick={() => {
-											supplierForm.addresses = supplierForm.addresses.filter((_, i) => i !== addrIndex);
-											supplierAddressBreakdowns = supplierAddressBreakdowns.filter((_, i) => i !== addrIndex);
-											supplierNewAddressBreakdowns = supplierNewAddressBreakdowns.filter((_, i) => i !== addrIndex);
-										}}
-									>✕</button>
-								</div>
-								<!-- Batch 16 (mục 8): breadcrumb 3 cấp trên step modal mobile.
-								     Batch 17 (yêu cầu 3d): Suppliers › Create/Tên › Địa chỉ —
-								     tap Suppliers → đóng TẤT CẢ về datatable; tap Create/Tên →
-								     chỉ đóng step modal về form. Comment để NGOÀI tag: comment
-								     HTML trong tag = lỗi cú pháp Svelte "Expected token >". -->
-								<div class="address-passive-wrap">
-								<AddressInput
-									bind:value={entry.address}
-									bind:breakdown={supplierAddressBreakdowns[addrIndex]}
-									bind:newBreakdown={supplierNewAddressBreakdowns[addrIndex]}
-									placeholder={pageContents.supplierModal.addressPlaceholder[lang]}
-									disabled={supplierSubmitting || (addressEntryActionable(addrIndex) && !supplierFieldUnlocked['address-' + addrIndex])}
-									breadcrumbHome={pageContents.title[lang] ?? 'Suppliers'}
-									breadcrumbName={supplierEditMode === 'edit' ? (supplierForm.name || null) : pageContents.supplierModal.submit[lang]}
-									onBreadcrumbHomeTap={closeAllFromStep}
-									onBreadcrumbNameTap={attemptCloseStepModal}
-								/>
-								{#if addressEntryActionable(addrIndex) && !supplierFieldUnlocked['address-' + addrIndex]}
-									<button type="button" class="field-passive-hit" title={pageContents.supplierModal.passiveHint[lang]} aria-label={pageContents.supplierModal.passiveHint[lang]} onclick={(e) => handleSupplierPassiveTap(e, 'address', addrIndex)}></button>
-								{/if}
-								</div>
-								{#if supplierSubmitAttempted && addressEntryInvalid(addrIndex)}
-									<!-- Batch 21: AddressInput KHÔNG có prop color → message inline
-									     per-entry theo pattern .field-row-dup-msg (absolute top:100%,
-									     cha .address-entry có position:relative) -->
-									<span class="field-row-dup-msg">{pageContents.form.invalidAddress[lang]}</span>
-								{/if}
-							</div>
-						{/each}
-						<!-- Batch 20 (A7) + Batch 22 (m00193-2): chặn add khi BẤT KỲ
-						     entry hiện có: thiếu tỉnh (Batch 20) HOẶC address rỗng
-						     (Batch 22 — gate chặt: mọi item phải có giá trị hợp lệ,
-						     không trống thì mới cho thêm item mới). Entry vừa thêm
-						     còn rỗng → chưa thêm được entry thứ hai cho tới khi điền. -->
-						<button
-							type="button"
-							class="field-add"
-							disabled={supplierSubmitting ||
-								(supplierForm.addresses.length > 0 &&
-									supplierForm.addresses.some((_a, i) => addressEntryInvalid(i) || !str(supplierForm.addresses[i].address).trim()))}
-							onclick={() => {
-								// Batch10 (m06635-5b): flushSync + focus trong gesture.
-								flushSync(() => {
-									supplierForm.addresses = [...supplierForm.addresses, { label: '', address: '', province: '', district: '' }];
-									supplierAddressBreakdowns = [...supplierAddressBreakdowns, { province: '', district: '', ward: '' }];
-									supplierNewAddressBreakdowns = [...supplierNewAddressBreakdowns, { province: '', ward: '' }];
-								});
-								focusLastFieldRow(supplierModalBodyEl, undefined, 'address-entry');
-							}}
-						>+ {pageContents.supplierModal.addAddress[lang]}</button>
-					</div>
-					<!-- ── Social block: 6 field dạng TAG multi-value (yêu cầu batch7:
-					     enter tạo mới, icon open-tab + remove, click text edit, cấm trùng) ── -->
-					<div class="items-block social-group">
-						<span class="items-block__label">{pageContents.supplierModal.social[lang]}</span>
-						<div class="form-grid-2">
-							{#each SOCIAL_FIELDS as sf (sf)}
-								<div class="social-tag-block" data-field="social-{sf}">
-									<span class="social-tag-block__label">{pageContents.supplierModal[sf][lang]}</span>
-									<div class="social-tags">
-										{#each supplierForm[sf] as tag, ti (ti)}
-											{@const tagInvalid = socialEntryInvalid(sf, tag)}
-											{@const isLink = !!socialTagHref(sf, tag)}
-											<span
-												class="social-tag"
-												class:social-tag--invalid={tagInvalid}
-												class:social-tag--link={isLink}
-											>
-												{#if isLink}
-													<!-- Batch 15 (m12278-9): <a> thật thay vì window.open —
-													     window.open(url,'_blank','noopener') bị popup blocker
-													     chặn âm thầm (bấm không có tác dụng). <a target=_blank>
-													     khai báo sẵn → browser cho phép, middle-click cũng chạy. -->
-													<a
-														class="social-tag__open"
-														href={socialTagHref(sf, tag)}
-														target="_blank"
-														rel="noopener noreferrer"
-														title={pageContents.supplierModal.socialOpen[lang]}
-														aria-label={pageContents.supplierModal.socialOpen[lang]}
-													>
-														<Icon icon={iconify['open-in-new-rounded']} size="sm" />
-													</a>
-												{/if}
-												<!-- click text → edit inline (chuyển thành input) -->
-												{#if editingSocial?.field === sf && editingSocial.index === ti}
-													<input
-														class="social-tag__edit"
-														type="text"
-														bind:value={editingSocial.value}
-														onkeydown={(e) => {
-															if (e.key === 'Enter') commitSocialEdit();
-															else if (e.key === 'Escape') editingSocial = null;
-														}}
-														onblur={commitSocialEdit}
-													/>
-												{:else}
-													<button
-														type="button"
-														class="social-tag__text"
-														title={pageContents.supplierModal.socialEdit[lang]}
-														onclick={() => startSocialEdit(sf, ti)}
-													>{tag}</button>
-												{/if}
-												<button
-													type="button"
-													class="social-tag__remove"
-													title={pageContents.supplierModal.socialRemove[lang]}
-													aria-label={pageContents.supplierModal.socialRemove[lang]}
-													onclick={() => removeSocialTag(sf, ti)}
-												>
-													<Icon icon={iconify['close-rounded']} size="sm" />
-												</button>
-											</span>
-										{/each}
-										<input
-											class="social-tags__input"
-											type="text"
-											placeholder={pageContents.supplierModal[sfPlaceholderKey(sf)][lang]}
-											bind:value={socialDraftInputs[sf]}
-											onkeydown={(e) => {
-												if (e.key === 'Enter') {
-													e.preventDefault();
-													addSocialTag(sf);
-												}
-											}}
-											disabled={supplierSubmitting}
-										/>
-									</div>
-									{#if socialTagErrors[sf]}
-										<span class="social-tag-error">{pageContents.supplierModal[socialTagErrors[sf]!][lang]}</span>
-									{/if}
-								</div>
-							{/each}
-						</div>
-					</div>
-					<!-- ── Note long text (yêu cầu 1i) ── -->
-					<TextField name="supplier-note">
-						<Label>{pageContents.supplierModal.note[lang]}</Label>
-						<Textarea
-							bind:value={supplierForm.note}
-							placeholder={pageContents.supplierModal.notePlaceholder[lang]}
-							rows={3}
-							autoResize
-							maxLength={2000}
-							disabled={supplierSubmitting}
-							data-test="supplier-form-note"
-						/>
-					</TextField>
-					<!-- ── Status: Switch (yêu cầu 1f: giảm thao tác) ── -->
-					<div class="form-field">
-						<span class="form-label">{pageContents.supplierModal.status[lang]}</span>
-						<Switch
-							checked={supplierForm.status === 'active'}
-							label={supplierForm.status === 'active' ? pageContents.supplierModal.statusActive[lang] : pageContents.supplierModal.statusInactive[lang]}
-							disabled={supplierSubmitting}
-							color="success"
-							onchange={(checked) => (supplierForm.status = checked ? 'active' : 'inactive')}
-							data-test="supplier-form-status"
-						/>
-					</div>
-					<!-- ── Field passive (batch 11): metadata created/updated — chỉ edit mode ── -->
-					{#if supplierEditMode === 'edit' && supplierPassive}
-						<dl class="supplier-passive" data-test="supplier-passive">
-							{#if supplierPassive.createdAt}
-								<div class="supplier-passive__row">
-									<dt>{pageContents.supplierModal.passiveCreatedAt[lang]}</dt>
-									<dd>{formatDate(supplierPassive.createdAt)}{#if supplierPassive.createdBy}<span class="supplier-passive__sep">·</span>{supplierPassive.createdBy}{/if}</dd>
-								</div>
-							{/if}
-							{#if supplierPassive.updatedAt}
-								<div class="supplier-passive__row">
-									<dt>{pageContents.supplierModal.passiveUpdatedAt[lang]}</dt>
-									<dd>{formatDate(supplierPassive.updatedAt)}{#if supplierPassive.updatedBy}<span class="supplier-passive__sep">·</span>{supplierPassive.updatedBy}{/if}</dd>
-								</div>
-							{/if}
-						</dl>
-					{/if}
-					</div>
+				<SupplierDetailPanel bind:value={supplierForm} bind:addressBreakdowns={supplierAddressBreakdowns} bind:newAddressBreakdowns={supplierNewAddressBreakdowns} labels={supplierDetailLabels} lang={lang === 'vi' ? 'vi' : 'en'} disabled={supplierSubmitting} submitAttempted={supplierSubmitAttempted} nameValidation={{ taken: supplierNameTaken, checking: supplierNameChecking, checked: supplierNameChecked, touched: supplierNameTouched, originalName: supplierOriginalName }} editMode={supplierEditMode === 'edit'} passive={supplierPassive} bind:imageUpload={supplierImageUpload} onNameBlur={() => { supplierNameTouched = true; }} formatPassiveDate={formatDate} />
+
 			</Modal.Container.Body>
 			<Modal.Container.Footer>
 				<!-- Batch 20 (A4): thay nút History bằng icon more mở popover
@@ -6493,7 +6119,7 @@
 							<div class="po-item" class:po-item--dup={poItemDuplicate(index)}>
 								<!-- B50 (m21047): badge STT góc trái + remove ✕ góc phải (mẫu .field-row) -->
 								<Badge class="po-item-stt" label={`#${index + 1}`} size="xs" variant="solid" color={poItemDuplicate(index) ? 'error' : 'primary'} />
-								<button type="button" class="po-item-remove" aria-label={pageContents.poModal.removeItem[lang]} disabled={poSubmitting} onclick={() => removePOItem(index)}>✕</button>
+								<Button class="po-item-remove" variant="solid" color="error" size="xs" rounded="full" aspect-square icon={iconify['close-rounded']} aria-label={pageContents.poModal.removeItem[lang]} disabled={poSubmitting} onClick={() => removePOItem(index)} />
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemVariant[lang]}<span class="color-[var(--error)]">*</span></span>
 									<Select
@@ -6523,8 +6149,8 @@
 								</div>
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemQuantity[lang]}<span class="color-[var(--error)]">*</span></span>
-									<Input class="po-item-num" type="number" value={item.quantity > 0 ? String(item.quantity) : ''} disabled={poSubmitting} placeholder={pageContents.poModal.itemQuantity[lang]}
-						  events={[{ events: { focus() { item.quantity = 0; }, input(e) { const event = e as CustomEvent<{ value?: string }>; const raw = event.detail?.value ?? (event.target instanceof HTMLInputElement ? event.target.value : ''); item.quantity = Number(raw || 0); } } }]} />
+									<Input class="po-item-num" type="number" value={item.quantity > 0 ? String(item.quantity) : ''} disabled={poSubmitting} placeholder="0"
+						  events={[{ events: { focus() { item.quantity = 0; }, input(e) { const event = e as CustomEvent<{ value?: string }> | InputEvent; const raw = event instanceof CustomEvent ? event.detail?.value ?? '' : event.target instanceof HTMLInputElement ? event.target.value : ''; const n = Number(raw); item.quantity = Number.isFinite(n) ? n : 0; } } }]} />
 									</div>
 								<!-- B50 (m21047): đơn vị nhập — gợi ý từ units variant, cho gõ mới -->
 								<div class="po-item-field">
@@ -6533,15 +6159,17 @@
 										bind:this={poUnitSelectRefs[index]}
 										class="admin-filter-select po-item-unit"
 										size="sm"
-										bind:value={item.unitName}
+										value={item.unitId || (item.unitName ? `legacy:${item.unitName}` : '')}
 										options={poUnitOptions(item.variantId)}
 										loading={poVariantUnitsLoading[item.variantId] ?? false}
 										emptyText={poVariantUnitsError[item.variantId] ? pageContents.poModal.unitLoadFailed[lang] : undefined}
 										loadingText={pageContents.poModal.loadingUnits[lang]}
 										onOpen={() => { void loadPOUnitsForItem(index, true); }}
 										onValueChange={(value) => {
-											const unit = poVariantUnitsById[item.variantId]?.find((entry) => entry.name === value);
-											if (unit) item.unitFactor = unit.factor;
+											const unit = poVariantUnitsById[item.variantId]?.find((entry) => (entry.unitId || `legacy:${entry.name}`) === value);
+											item.unitId = unit?.unitId ?? undefined;
+											item.unitName = unit?.name;
+											item.unitFactor = unit?.factor;
 										}}
 										searchable
 										allowCreate
@@ -6562,8 +6190,8 @@
 								<!-- B50 (m21047): giá nhập dự kiến fill từ PO gần nhất — user sửa được -->
 								<div class="po-item-field">
 									<span class="form-label po-item-label">{pageContents.poModal.itemExpectedCost[lang]}</span>
-									<Input class="po-item-num" type="number" value={item.unitCost > 0 ? String(item.unitCost) : ""} disabled={poSubmitting} placeholder={pageContents.poModal.itemExpectedCost[lang]}
-						  events={[{ events: { input(e) { const event = e as CustomEvent<{ value?: string }>; const raw = event.detail?.value ?? (event.target instanceof HTMLInputElement ? event.target.value : ''); const v = Number(raw); item.unitCost = Number.isFinite(v) && v > 0 ? v : 0; } } }]} />
+									<Input class="po-item-num" type="number" value={item.unitCost > 0 ? String(item.unitCost) : ""} disabled={poSubmitting} placeholder="0"
+						  events={[{ events: { input(e) { const event = e as CustomEvent<{ value?: string }> | InputEvent; const raw = event instanceof CustomEvent ? event.detail?.value ?? '' : event.target instanceof HTMLInputElement ? event.target.value : ''; const v = Number(raw); item.unitCost = Number.isFinite(v) && v > 0 ? v : 0; } } }]} />
 									</div>
 								<!-- B49 (chain B): input unitCost ĐÃ LOẠI BỎ khỏi form (giữ trong type = 0) -->
 								<div class="po-item-field">
@@ -6942,129 +6570,32 @@
 				{#if variantDetailBusy && !poVariantTarget}
 					<div class="po-review"><p class="form-hint">{pageContents.states.loading[lang]}</p></div>
 				{:else}
-				<!-- B60: form đầy đủ clone variants page (product/sku/barcode/name/price/cost/weight/ảnh/attrs/advanced/units) -->
-				<TextField name="po-variant-product" required>
-					<Label>{pageContents.poModal.vfProduct[lang]}</Label>
-					<Select
-						class="modal-filter-select"
-						bind:this={poProductSelectRef}
-						bind:value={poVariantForm.productId}
-						options={quickCreateProductOptions}
-						searchable
-						clearable
-						placeholder={pageContents.poModal.vfProductPlaceholder[lang]}
-						fullscreen={isMobile}
-						fullscreenCrumbs={poProductSelectCrumbs()}
-						fullscreenCrumbTap={(i) => {
-							if (i === 0) closePOEntityChain();
-							if (i === 2 || i === 3) reopenVariantSelect(poActiveVariantItemIndex);
-							if (i === 4 && poVariantForm.productId) void reopenProductSelect();
-						}}
-						disabled={variantDetailBusy}
-						onTriggerDetail={() => { if (poVariantForm.productId) void openPOProductDetail(); }}
-					/>
-					{#if poVariantErrors.productId}<span class="field-error" role="alert">{poVariantErrors.productId}</span>{/if}
-				</TextField>
-				<div class="po-variant-grid">
-					<TextField name="po-variant-sku" required>
-						<Label>{pageContents.poModal.vfSku[lang]}</Label>
-						<Input bind:value={poVariantForm.sku} placeholder={pageContents.poModal.vfSkuPlaceholder[lang]} disabled={variantDetailBusy} />
-						{#if poVariantErrors.sku}<span class="field-error" role="alert">{poVariantErrors.sku}</span>{/if}
-					</TextField>
-					<TextField name="po-variant-barcode">
-						<Label>{pageContents.poModal.vfBarcode[lang]}</Label>
-						<Input bind:value={poVariantForm.barcode} placeholder={pageContents.poModal.vfBarcodePlaceholder[lang]} disabled={variantDetailBusy} />
-					</TextField>
-				</div>
-				<TextField name="po-variant-name" required>
-					<Label>{pageContents.poModal.vfDisplayName[lang]}</Label>
-					<Input bind:value={poVariantForm.displayName} placeholder={pageContents.poModal.vfNamePlaceholder[lang]} disabled={variantDetailBusy} maxLength={200} />
-					{#if poVariantErrors.displayName}<span class="field-error" role="alert">{poVariantErrors.displayName}</span>{/if}
-				</TextField>
-				<div class="po-variant-grid">
-					<TextField name="po-variant-price" required>
-						<Label>{pageContents.poModal.vfPrice[lang]}</Label>
-						<Input type="number" bind:value={poVariantForm.price} disabled={variantDetailBusy} />
-						{#if poVariantErrors.price}<span class="field-error" role="alert">{poVariantErrors.price}</span>{/if}
-					</TextField>
-					<TextField name="po-variant-cost">
-						<Label>{pageContents.poModal.vfCost[lang]}</Label>
-						<Input type="number" bind:value={poVariantForm.costPrice} disabled={variantDetailBusy} />
-					</TextField>
-				</div>
-				<div class="po-variant-grid">
-					<TextField name="po-variant-weight">
-						<Label>{pageContents.poModal.vfWeight[lang]}</Label>
-						<Input type="number" bind:value={poVariantForm.weight} disabled={variantDetailBusy} />
-					</TextField>
-					<div>
+				<VariantDetailPanel
+					bind:this={poVariantPanel}
+					bind:value={poVariantForm}
+					errors={poVariantErrors}
+					{isMobile}
+					lang={lang === 'vi' ? 'vi' : 'en'}
+					productOptions={quickCreateProductOptions}
+				productKeyword=""
+				profitPercent={null}
+				loadProductOptions={(query) => loadQuickCreateProducts(query)}
+				onProductCreate={(value) => openQuickCreate('variant', value, String(poActiveVariantItemIndex))}
+					statusOptions={poVariantStatusOptions}
+					unitOptions={poCatalogUnits}
+					productCrumbs={poProductSelectCrumbs()}
+					onProductCrumbTap={(i) => {
+						if (i === 0) closePOEntityChain();
+						if (i === 2 || i === 3) reopenVariantSelect(poActiveVariantItemIndex);
+						if (i === 4 && poVariantForm.productId) void reopenProductSelect();
+					}}
+					onProductDetail={() => { if (poVariantForm.productId) void openPOProductDetail(); }}
+					validateBarcodes={validatePOVariantBarcodes}
+				>
+					{#snippet image()}
 						<ImageUpload bind:value={poVariantForm.imageUrl} label={pageContents.poModal.vfImage[lang]} />
-					</div>
-				</div>
-				<fieldset class="po-variant-fieldset">
-					<legend class="po-variant-legend">{pageContents.poModal.vfAttributes[lang]}</legend>
-					<div class="po-variant-attr-rows">
-						{#each Object.entries(poVariantForm.attributes) as [attrName, attrValue], i (attrName)}
-							<div class="po-variant-row">
-								<Input
-									placeholder={pageContents.poModal.vfAttrName[lang]}
-									value={attrName}
-									events={[{ events: { input(e) { poVariantRenameAttr(attrName, ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? ''); } } }]}
-								/>
-								<Input
-									placeholder={pageContents.poModal.vfAttrValue[lang]}
-									value={attrValue}
-									events={[{ events: { input(e) { poVariantSetAttr(attrName, ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? ''); } } }]}
-								/>
-								<Button variant="ghost" size="sm" color="error" onClick={() => { const newAttrs = { ...poVariantForm.attributes }; delete newAttrs[attrName]; poVariantForm.attributes = newAttrs; }} aria-label={pageContents.poModal.vfAttrRemove[lang]}>✕</Button>
-							</div>
-						{/each}
-						<Button variant="outline" size="sm" data-test="po-variant-add-attribute" onClick={poVariantAddAttribute}>{pageContents.poModal.vfAttrAdd[lang]}</Button>
-					</div>
-				</fieldset>
-				<fieldset class="po-variant-fieldset">
-					<legend class="po-variant-legend">{pageContents.poModal.vfAdvanced[lang]}</legend>
-					<div class="po-variant-grid">
-						<div class="po-variant-check">
-							<Checkbox bind:checked={poVariantForm.trackLot} disabled={variantDetailBusy}>{pageContents.poModal.vfTrackLot[lang]}</Checkbox>
-						</div>
-						<div class="po-variant-check">
-							<Checkbox bind:checked={poVariantForm.trackExpiry} disabled={variantDetailBusy}>{pageContents.poModal.vfTrackExpiry[lang]}</Checkbox>
-						</div>
-						<div class="po-variant-check">
-							<Checkbox bind:checked={poVariantForm.trackSerial} disabled={variantDetailBusy}>{pageContents.poModal.vfTrackSerial[lang]}</Checkbox>
-						</div>
-						<TextField name="po-variant-low-stock">
-							<Label>{pageContents.poModal.vfLowStock[lang]}</Label>
-							<Input type="number" bind:value={poVariantForm.lowStockThreshold} disabled={variantDetailBusy} />
-						</TextField>
-						<TextField name="po-variant-status">
-							<Label>{pageContents.poModal.vfStatus[lang]}</Label>
-							<Select bind:value={poVariantForm.status} options={poVariantStatusOptions} clearable={false} disabled={variantDetailBusy} />
-						</TextField>
-					</div>
-					<div class="po-variant-units">
-						<div class="po-variant-units-head">
-							<span class="po-variant-legend">{pageContents.poModal.vfUnits[lang]}</span>
-							<Button variant="outline" size="sm" onClick={() => { poVariantForm.units = [...poVariantForm.units, { name: '', factor: '1', price: '' }]; }} disabled={variantDetailBusy}>{pageContents.poModal.vfAddUnit[lang]}</Button>
-						</div>
-						{#if poVariantForm.units.length > 0}
-							<div class="po-variant-units-rows">
-								{#each poVariantForm.units as unit, i (i)}
-									<div class="po-variant-units-row">
-										<Input bind:value={unit.name} placeholder={pageContents.poModal.vfUnitName[lang]} disabled={variantDetailBusy} />
-										<Input class="po-unit-factor" type="number" bind:value={unit.factor} disabled={variantDetailBusy || i === 0} />
-										<Input class="po-unit-price" type="number" bind:value={unit.price} placeholder={pageContents.poModal.vfUnitPrice[lang]} disabled={variantDetailBusy} />
-										{#if i > 0}
-											<Button variant="ghost" color="error" size="sm" onClick={() => { poVariantForm.units = poVariantForm.units.filter((_, idx) => idx !== i); }} disabled={variantDetailBusy}>{pageContents.poModal.variantDetailCancel[lang]}</Button>
-										{/if}
-									</div>
-								{/each}
-								<p class="po-variant-units-note">{pageContents.poModal.vfUnitsNote[lang]}</p>
-							</div>
-						{/if}
-					</div>
-				</fieldset>
+					{/snippet}
+				</VariantDetailPanel>
 				{#if variantDetailError}<p class="form-hint form-hint--error">{variantDetailError}</p>{/if}
 				{/if}
 			</Modal.Container.Body>
@@ -7107,51 +6638,34 @@
 					</div>
 				</Modal.Container.Header>
 				<Modal.Container.Body>
-					<div class="po-product-detail-form">
-						<TextField name="po-product-name" required>
-							<Label>{pageContents.poModal.vfProductName[lang]}</Label>
-							<Input bind:value={poProductDetailForm.name} placeholder={lang === 'vi' ? 'Nhập tên sản phẩm' : 'Enter product name'} disabled={poProductDetailBusy} maxLength={200} />
-						</TextField>
-						<TextField name="po-product-description">
-							<Label>{pageContents.poModal.productDescription[lang]}</Label>
-							<Textarea bind:value={poProductDetailForm.description} rows={3} placeholder={{ vi: 'Nhập mô tả sản phẩm…', en: 'Enter product description…' }} disabled={poProductDetailBusy} />
-						</TextField>
-						<div class="po-product-detail-grid">
-							<TextField name="po-product-category">
-								<Label>{pageContents.poModal.productCategory[lang]}</Label>
-								<Select bind:this={poProductCategorySelectRef} bind:value={poProductDetailForm.categoryId} options={poProductDetailCategories.map((c) => ({ value: c._id, label: c.name }))} searchable clearable remoteSearch loadOptions={(query) => loadPOProductDetailOptions('category', query)} allowCreate createOptionLabel={pageContents.poModal.createNew[lang]} onOptionCreate={(value) => openPOProductQuickCreate('category', value)} fullscreen={isMobile} fullscreenCrumbs={poProductCrumbs('category')} fullscreenCrumbTap={(index) => { if (index === 0) { closePOEntityChain(); } else if (index === poProductSelectCrumbs().length) { closePOProductDetail(); } }} disabled={poProductDetailBusy} />
-							</TextField>
-							<TextField name="po-product-brand">
-								<Label>{pageContents.poModal.productBrand[lang]}</Label>
-								<Select bind:this={poProductBrandSelectRef} bind:value={poProductDetailForm.brandId} options={poProductDetailBrands.map((b) => ({ value: b._id, label: b.name }))} searchable clearable remoteSearch loadOptions={(query) => loadPOProductDetailOptions('brand', query)} allowCreate createOptionLabel={pageContents.poModal.createNew[lang]} onOptionCreate={(value) => openPOProductQuickCreate('brand', value)} fullscreen={isMobile} fullscreenCrumbs={poProductCrumbs('brand')} fullscreenCrumbTap={(index) => { if (index === 0) { closePOEntityChain(); } else if (index === poProductSelectCrumbs().length) { closePOProductDetail(); } }} disabled={poProductDetailBusy} />
-							</TextField>
-						</div>
-						<Checkbox bind:checked={poProductDetailForm.hasVariants} disabled={poProductDetailBusy}>{pageContents.poModal.productHasVariants[lang]}</Checkbox>
-						{#if poProductDetailForm.hasVariants}
-							<div class="po-product-attributes variant-block">
-								<span class="form-label">{pageContents.poModal.productAttributes[lang]}</span>
-								{#each Object.entries(poProductDetailForm.variantAttributes) as [attrName, values], i (attrName)}
-									<div class="po-product-attribute-row">
-										<Input value={attrName} placeholder={pageContents.poModal.vfAttrName[lang]} disabled={poProductDetailBusy}
-											events={[{ events: { input(e) { renamePOProductAttribute(attrName, values, ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '', e as Event | undefined); } } }]} />
-										<Input value={values.join(', ')} placeholder={pageContents.poModal.vfAttrValue[lang]} disabled={poProductDetailBusy}
-											events={[{ events: { input(e) { setPOProductAttributeValues(attrName, ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '', e as Event | undefined); } } }]} />
-										<Button variant="ghost" size="sm" color="error" onClick={() => removePOProductAttribute(attrName)} aria-label={pageContents.poModal.vfAttrRemove[lang]}>✕</Button>
-									</div>
-								{/each}
-								<Button variant="outline" size="sm" onClick={addPOProductAttribute} disabled={poProductDetailBusy}>{pageContents.poModal.vfAttrAdd[lang]}</Button>
-							</div>
-						{/if}
-						<div class="po-product-detail-grid">
-							<TextField name="po-product-image" class="product-image-field">
-								<ImageUpload bind:value={poProductDetailForm.imageUrl} label={pageContents.poModal.productImage[lang]} disabled={poProductDetailBusy} />
-							</TextField>
-							<TextField name="po-product-status">
-							<Label>{pageContents.poModal.productStatus[lang]}</Label>
-							<Select bind:value={poProductDetailForm.status} options={poVariantStatusOptions} clearable={false} disabled={poProductDetailBusy} />
-						</TextField>
-						</div>
-					</div>
+					<ProductDetailPanel
+						bind:value={poProductDetailForm}
+						lang={lang === 'vi' ? 'vi' : 'en'}
+						disabled={poProductDetailBusy}
+						fullscreen={isMobile}
+						categoryOptions={poProductDetailCategories.map((item) => ({ value: item._id, label: item.name }))}
+						brandOptions={poProductDetailBrands.map((item) => ({ value: item._id, label: item.name }))}
+						statusOptions={poVariantStatusOptions}
+						labels={{
+							name: pageContents.poModal.vfProductName,
+							description: pageContents.poModal.productDescription,
+							category: pageContents.poModal.productCategory,
+							brand: pageContents.poModal.productBrand,
+							image: pageContents.poModal.productImage,
+							status: pageContents.poModal.productStatus,
+							hasVariants: pageContents.poModal.productHasVariants,
+							attributeName: pageContents.poModal.vfAttrName,
+							attributeValues: pageContents.poModal.vfAttrValue,
+							addAttribute: pageContents.poModal.vfAttrAdd,
+							createOption: pageContents.poModal.createNew,
+							fullscreenCrumbs: poProductCrumbs('category')
+						}}
+						onCategoryLoad={(query) => loadPOProductDetailOptions('category', query)}
+						onBrandLoad={(query) => loadPOProductDetailOptions('brand', query)}
+						onCategoryCreate={(value) => openPOProductQuickCreate('category', value)}
+						onBrandCreate={(value) => openPOProductQuickCreate('brand', value)}
+						onFullscreenCrumbTap={(index) => { if (index === 0) closePOEntityChain(); else if (index === poProductSelectCrumbs().length) closePOProductDetail(); }}
+					/>
 					{#if poProductDetailError}<p class="form-hint form-hint--error" role="alert">{poProductDetailError}</p>{/if}
 				</Modal.Container.Body>
 				<Modal.Container.Footer>
@@ -7217,6 +6731,10 @@
 				<TextField name="po-unit-name" required>
 					<Label>{pageContents.poModal.unitCreateName[lang]}</Label>
 					<Input bind:value={poUnitCreateName} disabled={poUnitCreateBusy} />
+				</TextField>
+				<TextField name="po-unit-create-factor" required>
+					<Label>{pageContents.poModal.unitCreateFactor[lang]}</Label>
+					<Input type="number" bind:value={poUnitCreateFactor} disabled={poUnitCreateBusy} minNumber={2} />
 				</TextField>
 				{#if poUnitCreateError}<p class="color-[var(--error)]">{poUnitCreateError}</p>{/if}
 			</Modal.Container.Body>
@@ -8243,8 +7761,8 @@
 	.po-item {
 		position: relative;
 		display: grid;
-		/* B50 (m21047): 6 cột — variant / qty / unit / cost / lot / date (remove → ✕ góc phải trên) */
-		grid-template-columns: minmax(10rem, 2fr) 5rem minmax(6rem, 1fr) minmax(7rem, 1fr) minmax(6rem, 1fr) minmax(8rem, 1fr);
+		/* Variant rộng; Quantity/cost có track tối thiểu đủ cho số và nút clear. */
+		grid-template-columns: minmax(10rem, 2fr) minmax(7rem, 0.8fr) minmax(6rem, 1fr) minmax(9rem, 1fr) minmax(6rem, 1fr) minmax(8rem, 1fr);
 		gap: 0.5rem;
 		align-items: start;
 		/* B50: group item nổi bật — nền nhạt + viền, chứa badge STT / ✕ góc */
@@ -8261,7 +7779,11 @@
 			border-radius: 0.5rem;
 		}
 
-		@media (max-width: 860px) {
+		@media (max-width: 1100px) {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+
+		@media (max-width: 640px) {
 			/* B47 (m19661): minmax(0,1fr) — 1fr không co dưới min-content của input làm hàng Items tràn 390px mobile */
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		}
@@ -8297,33 +7819,17 @@
 		z-index: 1;
 	}
 
-	.po-item-remove {
+	.po-item :global(.po-item-remove) {
 		position: absolute;
 		top: -0.5rem;
 		right: 0.5rem;
 		z-index: 1;
+		width: 1.75rem;
+		height: 1.75rem;
 		min-width: 1.75rem;
 		min-height: 1.75rem;
-		border: 1px solid transparent;
-		border-radius: 0.375rem;
-		background: transparent;
-		color: var(--error, #dc2626);
-		font-size: 0.875rem;
-		cursor: pointer;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-
-		&:hover:not(:disabled) {
-			background: color-mix(in oklab, var(--error) 10%, transparent);
-			color: var(--error);
-			border-color: var(--error);
-		}
-
-		&:disabled {
-			opacity: 0.5;
-			cursor: not-allowed;
-		}
+		padding: 0;
+		flex-shrink: 0;
 
 		@media (pointer: coarse) {
 			&::after {
@@ -8644,7 +8150,8 @@
 	}
 
 	.po-item-num {
-		width: auto;
+		width: 100%;
+		min-width: 0;
 	}
 	/* B59: đồng bộ chiều cao PO item — Input/InputDatetime 2.25rem khớp Select size-sm */
 	.po-item :global(.input-root) {

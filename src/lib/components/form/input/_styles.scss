@@ -415,6 +415,9 @@
 			   → mở visible; nút icon mobile không tooltip nên không mất gì). */
 			:global(.button-root.aspect-square) {
 				min-width: 0;
+				flex-shrink: 0;
+				aspect-ratio: 1 / 1;
+				height: calc(var(--min-height, 2.5rem) - 0.5rem);
 				overflow: visible;
 				width: calc(var(--min-height, 2.5rem) - 0.5rem);
 				padding-inline: 0;

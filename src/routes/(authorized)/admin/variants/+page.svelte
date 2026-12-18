@@ -29,6 +29,14 @@
 	} from '$store/user-prefs.svelte';
 	import DraftRestoreDialog from '../../_DraftRestoreDialog.svelte';
 	import { createCloseGuard } from '$modules/close-guard.svelte';
+	import VariantDetailPanel, { type BarcodeConflict } from '$components/admin/catalog/VariantDetailPanel.svelte';
+	import {
+		createVariantUnit,
+		normalizeVariantFormData,
+		readVariantBarcodes,
+		type VariantSubmitResult,
+		type VariantUnitOption
+	} from '$components/admin/catalog/variant-form';
 
 	import { subscribeDbChanges } from '$modules/db-realtime';
 	// P3: dialog xác nhận khi đóng modal với form còn dirty.
@@ -39,6 +47,7 @@
 		productId: string;
 		sku: string;
 		barcode?: string;
+		barcodes?: string[];
 		attributes: Record<string, string>;
 		displayName: string;
 		price: number;
@@ -47,7 +56,7 @@
 		trackLot?: boolean;
 		trackExpiry?: boolean;
 		trackSerial?: boolean;
-		units?: Array<{ name: string; factor: number; price?: number | null }>;
+		units?: Array<{ unitId?: string | null; name: string; factor: number; price?: number | null; barcode?: string; barcodes?: string[] }>;
 		lowStockThreshold?: number;
 		imageUrl?: string;
 		status: string;
@@ -226,6 +235,21 @@
 	let editingVariant = $state<VariantListItem | null>(null);
 	let formErrors = $state<Record<string, string>>({});
 	let formSubmitting = $state(false);
+	let detailPanel: VariantDetailPanel | undefined = $state(undefined);
+	let catalogUnits = $state<VariantUnitOption[]>([]);
+
+	async function fetchCatalogUnits() {
+		if (!encryptionKeys) return;
+		try {
+			const response = await encryption.fetchSecure('/api/admin/units/list', { method: 'POST', body: {} }, encryptionKeys);
+			const data = response.data as { units?: Array<{ _id: string; name: string }> } | undefined;
+			if (response.ok && Array.isArray(data?.units)) {
+				catalogUnits = data.units.map((unit) => ({ value: unit._id, unitId: unit._id, name: unit.name, label: unit.name }));
+			}
+		} catch (err) {
+			if (import.meta.env.DEV) console.error('[admin/variants] unit catalog failed:', err);
+		}
+	}
 
 	// ── B54: chuẩn UI/UX theo page suppliers ──
 	const PREFS_KEY = '/admin/variants';
@@ -332,25 +356,8 @@
 	let draftUserId: string = '';
 	let draftAutosaveArmed = false;
 
-	// Form state — trường số giữ string (Input value là string), parse khi submit.
-	// units: mảng đơn vị quy đổi (P2) — dòng đầu là base factor 1.
-	let formData = $state({
-		productId: '',
-		sku: '',
-		barcode: '',
-		attributes: {} as Record<string, string>,
-		displayName: '',
-		price: '',
-		costPrice: '',
-		weight: '',
-		trackLot: false,
-		trackExpiry: false,
-		trackSerial: false,
-		units: [] as Array<{ name: string; factor: string; price: string }>,
-		lowStockThreshold: '',
-		imageUrl: '',
-		status: 'active'
-	});
+	// Form state — panel chỉ trình bày; draft/dirty/submit vẫn do page điều khiển.
+	let formData = $state(normalizeVariantFormData({ status: 'active' }));
 
 	// B55: tái sử dụng Select component — options trạng thái biến thể.
 	const variantStatusOptions = [
@@ -1167,29 +1174,32 @@
 	function openEditModal(variant: VariantListItem) {
 		resetForm();
 		editingVariant = variant;
-		formData = {
+		formData = normalizeVariantFormData({
 			productId: variant.productId,
 			sku: variant.sku,
-			barcode: variant.barcode ?? '',
+			barcodes: readVariantBarcodes(variant),
 			attributes: variant.attributes ?? {},
 			displayName: variant.displayName,
-			// Trường số: state là string (Input value string) — render số về string.
 			price: variant.price != null ? String(variant.price) : '',
 			costPrice: variant.costPrice != null ? String(variant.costPrice) : '',
 			weight: variant.weight != null ? String(variant.weight) : '',
 			trackLot: variant.trackLot ?? false,
 			trackExpiry: variant.trackExpiry ?? false,
 			trackSerial: variant.trackSerial ?? false,
-			units: (variant.units ?? []).map((u) => ({
-				name: u.name,
-				factor: String(u.factor),
-				price: u.price != null ? String(u.price) : ''
-			})),
+			units: (variant.units ?? []).map((unit, index) =>
+				createVariantUnit({
+					unitId: unit.unitId ?? '',
+					name: unit.name,
+					factor: index === 0 ? '1' : String(unit.factor),
+					price: unit.price != null ? String(unit.price) : '',
+					barcodes: readVariantBarcodes(unit)
+				})
+			),
 			lowStockThreshold:
 				variant.lowStockThreshold != null ? String(variant.lowStockThreshold) : '',
 			imageUrl: variant.imageUrl ?? '',
 			status: variant.status
-		};
+		});
 		const key = `variants:edit:${variant._id}`;
 		if (maybeRestoreDraft(key)) return;
 		draftFormKey = key;
@@ -1222,8 +1232,8 @@
 	// User chọn Khôi phục trong dialog — áp data + mở modal.
 	function applyDraftRestore() {
 		if (!pendingDraftFormKey) return;
-		const draft = readDraft<typeof formData>(draftUserId, pendingDraftFormKey);
-		if (draft) formData = { ...formData, ...draft };
+		const draft = readDraft<Partial<typeof formData> & { barcode?: string }>(draftUserId, pendingDraftFormKey);
+		if (draft) formData = normalizeVariantFormData({ ...formData, ...draft });
 		draftFormKey = pendingDraftFormKey;
 		pendingDraftFormKey = null;
 		draftAutosaveArmed = false;
@@ -1244,35 +1254,13 @@
 
 	// Reset form
 	function resetForm() {
-		formData = {
-			productId: '',
-			sku: '',
-			barcode: '',
-			attributes: {},
-			displayName: '',
-			price: '',
-			costPrice: '',
-			weight: '',
-			trackLot: false,
-			trackExpiry: false,
-			trackSerial: false,
-			units: [],
-			lowStockThreshold: '',
-			imageUrl: '',
-			status: 'active'
-		};
+		formData = normalizeVariantFormData({ status: 'active' });
 		formErrors = {};
 		editingVariant = null;
 		formSubmitting = false;
 		draftFormKey = null;
 		pendingDraftFormKey = null;
 		latestPriceHint = null;
-	}
-
-	// Thêm dòng thuộc tính trống (key tạm "attr{N}" tránh trùng).
-	function addAttribute() {
-		const nextIndex = Object.keys(formData.attributes).length + 1;
-		formData.attributes = { ...formData.attributes, [`attr${nextIndex}`]: '' };
 	}
 
 	// B9 autosave draft: theo dõi formData khi modal đang mở — debounce 500ms
@@ -1317,17 +1305,50 @@
 	}
 
 	// Submit form — fetchSecure POST create/update (endpoint chỉ POST).
+	async function validateVariantBarcodes(result: VariantSubmitResult): Promise<BarcodeConflict[] | undefined> {
+		if (!encryptionKeys) return [{ code: '', message: lang === 'vi' ? 'Phiên mã hoá chưa sẵn sàng. Vui lòng thử lại.' : 'Encryption is not ready. Please try again.' }];
+		type Owner = { variantId: string; unitId?: string | null; unitName?: string; ownerType?: 'base' | 'extended'; displayName?: string; sku?: string };
+		const requests: Array<{ code: string; unitKey?: string; current: Owner }> = [];
+		for (const code of result.data.barcodes) requests.push({ code, current: { variantId: editingVariant?._id ?? '', unitId: null } });
+		for (const unit of result.data.units) {
+			const unitKey = formData.units.find((item) => (item.unitId || `legacy:${item.name}`) === (unit.unitId || `legacy:${unit.name}`) && Number(item.factor) === unit.factor)?.key;
+			for (const code of unit.barcodes) requests.push({ code, unitKey, current: { variantId: editingVariant?._id ?? '', unitId: unit.unitId ?? null, unitName: unit.name } });
+		}
+		const conflicts: BarcodeConflict[] = [];
+		await Promise.all(requests.map(async ({ code, unitKey, current }) => {
+			try {
+				const response = await encryption.fetchSecure('/api/admin/barcodes/lookup', { method: 'POST', body: { barcode: code } }, encryptionKeys!);
+				if (response.data?.owners?.length === 0) return;
+				if (!response.ok && !response.data?.owners) throw new Error('Barcode lookup failed');
+				const data = response.data as { owner?: Owner; owners?: Owner[] } | undefined;
+				const owners = [...(data?.owner ? [data.owner] : []), ...(data?.owners ?? [])];
+				const foreign = owners.find((owner) => owner.variantId !== current.variantId || (owner.ownerType ?? (owner.unitId ? 'extended' : 'base')) !== (current.unitId ? 'extended' : 'base') || (current.unitId ? (owner.unitId ?? null) !== current.unitId : false));
+				if (foreign) {
+					const label = foreign.displayName || foreign.sku || foreign.variantId;
+					const unitLabel = foreign.unitName ? ` (${foreign.unitName})` : '';
+					conflicts.push({ code, unitKey, message: `${lang === 'vi' ? 'Mã đã gắn với' : 'Code already belongs to'} ${label}${unitLabel}` });
+				}
+			} catch {
+				conflicts.push({ code, unitKey, message: lang === 'vi' ? 'Không kiểm tra được mã. Vui lòng thử lại.' : 'Unable to verify this code. Please try again.' });
+			}
+		}));
+		return conflicts;
+	}
+
 	async function submitForm() {
-		if (!encryptionKeys || !validateForm()) return;
+		if (!encryptionKeys || !validateForm() || !detailPanel) return;
 
 		formSubmitting = true;
 		try {
-			// Trường số: parse string → number trước khi gửi (API nhận number).
-			// units (P2): bỏ dòng trống, factor nguyên >= 1, price optional.
+			const validation = await detailPanel.validate();
+			if (!validation.ok) {
+				formSubmitting = false;
+				return;
+			}
 			const payload = {
 				productId: formData.productId,
 				sku: formData.sku,
-				barcode: formData.barcode,
+				barcodes: validation.data.barcodes,
 				attributes: formData.attributes,
 				displayName: formData.displayName,
 				price: parseNumberField(formData.price) ?? 0,
@@ -1336,13 +1357,9 @@
 				trackLot: formData.trackLot,
 				trackExpiry: formData.trackExpiry,
 				trackSerial: formData.trackSerial,
-				units: formData.units
-					.filter((u) => u.name.trim() && Number(u.factor) >= 1)
-					.map((u) => ({
-						name: u.name.trim(),
-						factor: Math.max(1, Math.floor(Number(u.factor) || 1)),
-						price: u.price !== '' ? Number(u.price) : null
-					})),
+				units: validation.data.units,
+				unitId: validation.data.unitId ?? null,
+				unitName: validation.data.unitName,
 				lowStockThreshold: parseNumberField(formData.lowStockThreshold) ?? 0,
 				imageUrl: formData.imageUrl,
 				status: formData.status
@@ -1492,6 +1509,7 @@
 		const { privateKey, publicKey } = await encryption.generateRSAKeyPair();
 		encryptionKeys = { privateKey, publicKey };
 		void fetchProducts();
+		void fetchCatalogUnits();
 		await fetchVariants();
 	});
 </script>
@@ -1895,259 +1913,37 @@
 				</div>
 			</ModalHeader>
 			<ModalBody class="modal-body">
-				<TextField name="variant-product" required>
-					<Label>{pageContents.productLabel[lang]}</Label>
-					<Select
-						class="modal-select"
-						bind:value={formData.productId}
-						options={formProductOptions}
-						remoteSearch
-						loadOptions={loadFormProductOptions}
-						searchable
-						clearable
-						placeholder={pageContents.allProducts[lang]}
-						fullscreen={isMobile}
-						fullscreenCrumbs={[
-							{ label: pageContents.title[lang], kind: 'crumb' },
-							{
-								label: editingVariant
-									? str(editingVariant.displayName) || pageContents.editTitle[lang]
-									: pageContents.addVariant[lang],
-								kind: 'current'
-							}
-						]}
-						fullscreenCrumbTap={(index) => {
-							if (index === 0) closeGuard.attemptClose();
-						}}
-						allowCreate
-						createOptionLabel={pageContents.createNew[lang].replace('{value}', formProductKeyword)}
-						onSearch={(query: string) => (formProductKeyword = query)}
-						onOptionCreate={(value: string) => openQuickCreate(value)}
-						onTriggerDetail={() => void openEntityEdit()}
-					/>
-					{#if formErrors.productId}
-						<span class="field-error" role="alert">{formErrors.productId}</span>
-					{/if}
-				</TextField>
-
-				<div class="grid-2">
-					<TextField name="variant-sku" required>
-						<Label>{pageContents.skuLabel[lang]}</Label>
-						<Input
-							bind:value={formData.sku}
-							placeholder={lang === 'vi' ? 'Nhập SKU' : 'Enter SKU'}
-						/>
-						{#if formErrors.sku}
-							<span class="field-error" role="alert">{formErrors.sku}</span>
-						{/if}
-					</TextField>
-					<TextField name="variant-barcode">
-						<Label>{pageContents.barcodeLabel[lang]}</Label>
-						<Input
-							bind:value={formData.barcode}
-							placeholder={lang === 'vi' ? 'Nhập mã vạch (tuỳ chọn)' : 'Enter barcode (optional)'}
-						/>
-					</TextField>
-				</div>
-
-				<TextField name="variant-display-name" required>
-					<Label>{pageContents.displayNameLabel[lang]}</Label>
-					<Input
-						bind:value={formData.displayName}
-						placeholder={lang === 'vi' ? 'Nhập tên hiển thị' : 'Enter display name'}
-					/>
-					{#if formErrors.displayName}
-						<span class="field-error" role="alert">{formErrors.displayName}</span>
-					{/if}
-				</TextField>
-
-				<div class="grid-2">
-					<TextField name="variant-price" required>
-						<Label>{pageContents.priceLabel[lang]}</Label>
-						<Input type="number" bind:value={formData.price} />
-						{#if formErrors.price}
-							<span class="field-error" role="alert">{formErrors.price}</span>
-						{/if}
-						{#if latestPriceHint && Number(formData.price) !== latestPriceHint.price}
-							<button
-								type="button"
-								class="price-hint"
-								data-test="variant-price-hint"
-								title={latestPriceHint.at}
-								onclick={applyLatestPriceHint}
-							>
-								{lang === 'vi' ? 'Giá gần nhất:' : 'Last price:'}&nbsp;
-								{formatPrice(latestPriceHint.price)}
-							</button>
-						{/if}
-					</TextField>
-					<TextField name="variant-cost">
-						<Label>{pageContents.costLabel[lang]}</Label>
-						<Input type="number" bind:value={formData.costPrice} />
-						{#if profitPercent !== null}
-							<span
-								class="profit-badge"
-								class:profit-badge--neg={profitPercent < 0}
-								data-test="variant-profit-percent"
-							>
-								{lang === 'vi' ? 'Lợi nhuận' : 'Profit'}: {profitPercent > 0 ? '+' : ''}{profitPercent}%
-							</span>
-						{/if}
-					</TextField>
-				</div>
-
-				<div class="grid-2">
-					<TextField name="variant-weight">
-						<Label>{pageContents.weightLabel[lang]}</Label>
-						<Input type="number" bind:value={formData.weight} />
-					</TextField>
-					<!-- SỬA: ImageUpload (upload thẳng hosting ngoài + preview + xoá)
-					     thay URL input tay — bind cùng field formData.imageUrl -->
-					<div>
+				<VariantDetailPanel
+					bind:this={detailPanel}
+					bind:value={formData}
+					bind:errors={formErrors}
+					{isMobile}
+					{lang}
+					productOptions={formProductOptions}
+					bind:productKeyword={formProductKeyword}
+					{profitPercent}
+					latestPriceHint={latestPriceHint ? {
+						label: `${lang === 'vi' ? 'Giá gần nhất:' : 'Last price:'} ${formatPrice(latestPriceHint.price)}`,
+						title: latestPriceHint.at,
+						visible: Number(formData.price) !== latestPriceHint.price
+					} : undefined}
+					onApplyLatestPrice={applyLatestPriceHint}
+					statusOptions={variantStatusOptions}
+					unitOptions={catalogUnits}
+					validateBarcodes={validateVariantBarcodes}
+					productCrumbs={[
+						{ label: pageContents.title[lang], kind: 'crumb' },
+						{ label: editingVariant ? str(editingVariant.displayName) || pageContents.editTitle[lang] : pageContents.addVariant[lang], kind: 'current' }
+					]}
+					onProductCrumbTap={(index) => { if (index === 0) closeGuard.attemptClose(); }}
+					loadProductOptions={loadFormProductOptions}
+					onProductCreate={openQuickCreate}
+					onProductDetail={() => void openEntityEdit()}
+				>
+					{#snippet image()}
 						<ImageUpload bind:value={formData.imageUrl} label={pageContents.imageLabel[lang]} />
-					</div>
-				</div>
-
-				<!-- Thuộc tính (key-value động) -->
-				<fieldset class="attr-fieldset">
-					<legend class="modal-field-label">{pageContents.attributesLabel[lang]}</legend>
-					<div class="attr-rows">
-						{#each Object.entries(formData.attributes) as [attrName, attrValue], i (attrName)}
-							<div class="variant-row">
-								<Input
-									class="attr-input"
-									placeholder={pageContents.attrNamePlaceholder[lang]}
-									value={attrName}
-									events={[
-										{
-											events: {
-												input(e) {
-													const newName = ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '';
-													if (newName !== attrName) {
-														const newAttrs = { ...formData.attributes };
-														delete newAttrs[attrName];
-														if (newName) newAttrs[newName] = attrValue;
-														formData.attributes = newAttrs;
-													}
-												}
-											}
-										}
-									]}
-								/>
-								<Input
-									class="attr-input"
-									placeholder={pageContents.attrValuePlaceholder[lang]}
-									value={attrValue}
-									events={[
-										{
-											events: {
-												input(e) {
-													formData.attributes = {
-														...formData.attributes,
-														[attrName]: ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? ''
-													};
-												}
-											}
-										}
-									]}
-								/>
-								<Button
-									variant="ghost"
-									size="sm"
-									color="error"
-									onClick={() => {
-										const newAttrs = { ...formData.attributes };
-										delete newAttrs[attrName];
-										formData.attributes = newAttrs;
-									}}
-									aria-label="Remove attribute"
-								>
-									✕
-								</Button>
-							</div>
-						{/each}
-						<Button variant="outline" size="sm" onClick={addAttribute}>
-							{pageContents.addAttr[lang]}
-						</Button>
-					</div>
-				</fieldset>
-
-				<!-- Nâng cao -->
-				<fieldset class="attr-fieldset">
-					<legend class="modal-field-label">{pageContents.advancedLabel[lang]}</legend>
-					<div class="grid-2">
-						<div class="advanced-check">
-							<Checkbox bind:checked={formData.trackLot}>
-								{pageContents.trackLotLabel[lang]}
-							</Checkbox>
-						</div>
-						<div class="advanced-check">
-							<Checkbox bind:checked={formData.trackExpiry}>
-								{pageContents.trackExpiryLabel[lang]}
-							</Checkbox>
-						</div>
-						<div class="advanced-check">
-							<Checkbox bind:checked={formData.trackSerial}>
-								{pageContents.trackSerialLabel[lang]}
-							</Checkbox>
-						</div>
-						<TextField name="variant-low-stock">
-							<Label>{pageContents.lowStockLabel[lang]}</Label>
-							<Input type="number" bind:value={formData.lowStockThreshold} />
-						</TextField>
-						<TextField name="variant-status">
-							<Label>{pageContents.statusLabel[lang]}</Label>
-							<!-- B55: Select component thay select raw (tái sử dụng hệ thống). -->
-							<Select
-								bind:value={formData.status}
-								options={variantStatusOptions}
-								clearable={false}
-								name="variant-status"
-							/>
-						</TextField>
-					</div>
-
-					<!-- Đơn vị quy đổi (P2) — dòng đầu = base (factor 1) -->
-					<div class="units-block">
-						<div class="units-head">
-							<span class="modal-field-label">{pageContents.unitsLabel[lang]}</span>
-							<Button
-								variant="outline"
-								size="sm"
-								onClick={() => {
-									formData.units = [...formData.units, { name: '', factor: '1', price: '' }];
-								}}
-								data-test="variant-add-unit"
-							>
-								{pageContents.addUnit[lang]}
-							</Button>
-						</div>
-						{#if formData.units.length > 0}
-							<div class="units-rows">
-								{#each formData.units as unit, i (i)}
-									<div class="units-row" data-test={`variant-unit-${i}`}>
-										<Input bind:value={unit.name} placeholder={pageContents.unitName[lang]} />
-										<Input class="units-factor" type="number" bind:value={unit.factor} disabled={i === 0} />
-										<Input class="units-price" type="number" bind:value={unit.price} placeholder={pageContents.unitPrice[lang]} />
-										{#if i > 0}
-											<Button
-												variant="ghost"
-												color="error"
-												size="sm"
-												onClick={() => {
-													formData.units = formData.units.filter((_, idx) => idx !== i);
-												}}
-											>
-												{pageContents.deleteAction[lang]}
-											</Button>
-										{/if}
-									</div>
-								{/each}
-								<p class="units-note">{pageContents.unitsNote[lang]}</p>
-							</div>
-						{/if}
-					</div>
-				</fieldset>
+					{/snippet}
+				</VariantDetailPanel>
 			</ModalBody>
 			<ModalFooter class="modal-footer">
 				{#if editingVariant}
@@ -2986,140 +2782,6 @@
 	.page-size-label {
 		font-size: 0.8rem;
 		color: var(--foreground-500);
-	}
-
-	.grid-2 {
-		display: grid;
-		gap: 1rem;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-
-		@media (max-width: 640px) {
-			grid-template-columns: 1fr;
-		}
-	}
-
-	.modal-field-label {
-		display: block;
-		font-size: 0.875rem;
-		font-weight: 500;
-		color: var(--foreground);
-		margin-bottom: 0.5rem;
-	}
-
-	.field-error {
-		display: block;
-		font-size: 0.75rem;
-		color: var(--danger, #ef4444);
-		margin-top: 0.25rem;
-	}
-
-	/* ── P2: % lợi nhuận + gợi ý giá + đơn vị quy đổi ── */
-	.profit-badge {
-		display: inline-block;
-		font-size: 0.75rem;
-		font-weight: 600;
-		color: var(--success, #16a34a);
-		margin-top: 0.25rem;
-
-		&--neg {
-			color: var(--danger, #ef4444);
-		}
-	}
-
-	.price-hint {
-		display: inline-block;
-		font-size: 0.75rem;
-		color: var(--primary);
-		background: none;
-		border: none;
-		padding: 0;
-		margin-top: 0.25rem;
-		cursor: pointer;
-		text-decoration: underline;
-		text-decoration-style: dotted;
-
-		&:hover {
-			text-decoration-style: solid;
-		}
-	}
-
-	.units-block {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		margin-top: 0.5rem;
-	}
-
-	.units-head {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-	}
-
-	.units-rows {
-		display: flex;
-		flex-direction: column;
-		gap: 0.4rem;
-	}
-
-	.units-row {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-	}
-
-	.units-row :global(.input-root) {
-		flex: 1;
-		min-width: 0;
-	}
-
-	.units-row :global(.input-root.units-factor) {
-		flex: 0 0 5.5rem !important;
-	}
-
-	.units-row :global(.input-root.units-price) {
-		flex: 0 0 8rem !important;
-	}
-
-	.units-note {
-		font-size: 0.72rem;
-		color: var(--muted-foreground, #6b7280);
-		margin: 0;
-	}
-
-	.variant-row :global(.input-root) {
-		flex: 1;
-		min-width: 0;
-	}
-
-	.attr-fieldset {
-		border: 1px solid var(--default-300);
-		border-radius: 0.75rem;
-		padding: 0.75rem;
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-	}
-
-	.attr-rows {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		align-items: flex-start;
-	}
-
-	.variant-row {
-		display: flex;
-		gap: 0.5rem;
-		width: 100%;
-		align-items: center;
-	}
-
-	.advanced-check {
-		display: flex;
-		align-items: center;
-		// Căn hàng select cạnh checkbox trên cùng 1 grid-row.
-		padding-top: 1.75rem;
 	}
 
 	/* B55: spacer đẩy nhóm Save/Cancel sang phải (more-wrap chiếm bên trái). */

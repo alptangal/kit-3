@@ -6,6 +6,8 @@ import { cb_bucketName, cb_scopeName } from '$env/static/private';
 import { cbData } from '$modules/couchbase/clients';
 import type { Product, ProductVariant, Category, Brand, VariantUnit } from '$modules/schema';
 import { PermissionChecker } from '$modules/rbac/permission-checker';
+import { normalizeBarcodes, normalizeVariantUnits, parseBarcodeInput, readVariantBarcodes } from '$lib/server/catalog-validation';
+import { claimBarcodeOwners, collectBarcodeOwners, releaseBarcodeOwners } from '$lib/server/catalog-barcodes';
 
 const cbProducts = cbData('products');
 const cbVariants = cbData('product_variants');
@@ -109,6 +111,10 @@ export const adminMessages = {
 	unitCreateFailed: {
 		vi: 'Tạo đơn vị tính thất bại',
 		en: 'Failed to create unit'
+	} as TranslateContent,
+	barcodeConflict: {
+		vi: 'Mã vạch đã thuộc về biến thể hoặc đơn vị khác',
+		en: 'Barcode belongs to another variant or unit'
 	} as TranslateContent
 };
 
@@ -132,6 +138,9 @@ const VARIANT_ADMIN_SAFE_FIELDS = [
 	'sku',
 	'barcode',
 	'attributes',
+	'barcodes',
+	'unitId',
+	'unitName',
 	'displayName',
 	'price',
 	'costPrice',
@@ -492,7 +501,7 @@ export class ProductAdminService {
 
 		if (options.search) {
 			args.push(`%${options.search}%`);
-			conditions.push(`(sku LIKE $${args.length} OR displayName LIKE $${args.length} OR barcode LIKE $${args.length})`);
+			conditions.push(`(sku LIKE $${args.length} OR displayName LIKE $${args.length} OR barcode LIKE $${args.length} OR ANY code IN IFMISSINGORNULL(barcodes, []) SATISFIES code LIKE $${args.length} END OR ANY unit IN IFMISSINGORNULL(units, []) SATISFIES ANY code IN IFMISSINGORNULL(unit.barcodes, []) SATISFIES code LIKE $${args.length} END END)`);
 		}
 
 		const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -575,62 +584,42 @@ export class ProductAdminService {
 		actor: ActorContext,
 		documentKey: string,
 		unit: VariantUnit
-	): Promise<{ success: boolean; messages: TranslateContent }> {
+	): Promise<{ success: boolean; messages: TranslateContent; unit?: VariantUnit; variant?: Record<string, unknown> }> {
 		const denied = await this.requirePermission(actor, 'products:update', null, documentKey);
 		if (denied) return denied;
-
-		const name = typeof unit?.name === 'string' ? unit.name.trim() : '';
-		const factor = Number(unit?.factor);
-		const price = unit?.price;
-		if (
-			!documentKey ||
-			!name ||
-			!Number.isFinite(factor) ||
-			factor <= 0 ||
-			(price !== null && price !== undefined && (typeof price !== 'number' || !Number.isFinite(price)))
-		) {
-			return { success: false, messages: adminMessages.unitInvalid };
+		const target = await cbVariants.document.get({ documentKey });
+		if (!target.ok || !target.data || target.data.deletedAt) return { success: false, messages: adminMessages.variantNotFound };
+		const validated = normalizeVariantUnits([unit]);
+		if (!validated.ok) return { success: false, messages: validated.reason === 'duplicate' ? adminMessages.unitDuplicate : adminMessages.unitInvalid };
+		const newUnit = validated.units[0];
+		const currentUnits = Array.isArray(target.data.units) ? target.data.units as VariantUnit[] : [];
+		if (currentUnits.some((item) => item.name.trim().toLocaleUpperCase() === newUnit.name.toLocaleUpperCase() || (newUnit.unitId && item.unitId === newUnit.unitId))) {
+			return { success: false, messages: adminMessages.unitDuplicate };
 		}
-
-		const newUnit: VariantUnit = { name, factor, price: price ?? null };
+		const next = { ...target.data, units: [...currentUnits, newUnit] };
+		const owners = collectBarcodeOwners(documentKey, next);
+		const claimed = await claimBarcodeOwners(owners);
+		if (!claimed.ok) return { success: false, messages: adminMessages.barcodeConflict };
+		const claimedCodes = claimed.claimed;
 		try {
-			// Một mutation trên document hiện tại: không đọc–merge–PUT toàn bộ document,
-			// nhờ đó hai request nối Unit đồng thời không ghi đè mảng units của nhau.
+			const timestamp = new Date().toISOString();
+			// Append, validate and sort in one N1QL mutation so concurrent writes are not overwritten by a later GET+PUT sort.
 			const res = await cbVariants.document.query({
-				statement: `UPDATE ${variantsKeyspace}
-					USE KEYS $1
-					SET units = ARRAY_APPEND(IFMISSINGORNULL(units, []), $2), updatedAt = $3
+				statement: `UPDATE ${variantsKeyspace} USE KEYS $1
+					SET units = ARRAY_SORT(ARRAY_APPEND(IFMISSINGORNULL(units, []), $2), 'factor'), updatedAt = $3
 					WHERE (deletedAt IS NULL OR deletedAt IS MISSING)
-						AND NOT ANY existingUnit IN IFMISSINGORNULL(units, [])
-							SATISFIES LOWER(TRIM(existingUnit.name)) = LOWER($4) END
-					RETURNING units`,
-				args: [documentKey, newUnit, new Date().toISOString(), name],
-				readonly: false
+						AND NOT ANY existing IN IFMISSINGORNULL(units, []) SATISFIES UPPER(TRIM(existing.name)) = UPPER($4) OR ($5 IS NOT NULL AND existing.unitId = $5) END
+					RETURNING META().id AS _id, ${VARIANT_ADMIN_SAFE_FIELDS.map((f) => `\`${f}\``).join(', ')}`,
+				args: [documentKey, newUnit, timestamp, newUnit.name, newUnit.unitId], readonly: false
 			});
-			if (!res.ok) return { success: false, messages: adminMessages.unitCreateFailed };
-			if ((res.data?.results?.length ?? 0) > 0) {
-				return {
-					success: true,
-					messages: { vi: 'Tạo đơn vị tính thành công', en: 'Unit created successfully' }
-				};
+			const row = res.data?.results?.[0];
+			if (!res.ok || !row) {
+				await releaseBarcodeOwners(claimedCodes, documentKey);
+				return { success: false, messages: res.ok ? adminMessages.unitDuplicate : adminMessages.unitCreateFailed };
 			}
-
-			// Mutation không match: phân biệt biến thể không tồn tại với trùng tên Unit.
-			const current = await cbVariants.document.get({ documentKey });
-			if (!current.ok || !current.data || current.data.deletedAt) {
-				return { success: false, messages: adminMessages.variantNotFound };
-			}
-			const units = Array.isArray(current.data.units) ? current.data.units : [];
-			const duplicate = units.some(
-				(existing: unknown) =>
-					typeof (existing as VariantUnit)?.name === 'string' &&
-					(existing as VariantUnit).name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
-			);
-			return {
-				success: false,
-				messages: duplicate ? adminMessages.unitDuplicate : adminMessages.unitCreateFailed
-			};
+			return { success: true, messages: { vi: 'Tạo đơn vị tính thành công', en: 'Unit created successfully' }, unit: newUnit, variant: row };
 		} catch {
+			await releaseBarcodeOwners(claimedCodes, documentKey);
 			return { success: false, messages: adminMessages.unitCreateFailed };
 		}
 	}
@@ -640,7 +629,10 @@ export class ProductAdminService {
 		data: {
 			productId: string;
 			sku: string;
-			barcode?: string;
+			barcode?: string | null;
+			barcodes?: string[];
+			unitId?: string | null;
+			unitName?: string | null;
 			attributes: Record<string, string>; // { size: 'S', color: 'red' }
 			displayName: string;
 			price: number;
@@ -672,13 +664,26 @@ export class ProductAdminService {
 			return { success: false, messages: adminMessages.skuTaken };
 		}
 
+		const baseBarcodes = parseBarcodeInput(data.barcodes !== undefined ? data.barcodes : data.barcode);
+		if (baseBarcodes === null) return { success: false, messages: adminMessages.unitInvalid };
+		const validatedUnits = normalizeVariantUnits(data.units ?? []);
+		if (!validatedUnits.ok) return { success: false, messages: validatedUnits.reason === 'duplicate' ? adminMessages.unitDuplicate : adminMessages.unitInvalid };
+		if (baseBarcodes.some((code) => validatedUnits.units.some((unit) => unit.barcodes.includes(code)))) {
+			return { success: false, messages: adminMessages.barcodeConflict };
+		}
+		if (data.unitId !== undefined && data.unitId !== null && (typeof data.unitId !== 'string' || !data.unitId.trim())) return { success: false, messages: adminMessages.unitInvalid };
+		if (data.unitName !== undefined && data.unitName !== null && (typeof data.unitName !== 'string' || !data.unitName.trim())) return { success: false, messages: adminMessages.unitInvalid };
+
 		const now = new Date().toISOString();
 		const documentKey = `variant::${crypto.randomUUID()}`;
 
 		const variantDoc: ProductVariant = {
 			productId: data.productId,
 			sku: data.sku.trim().toUpperCase(),
-			barcode: data.barcode ?? null,
+			barcode: baseBarcodes[0] ?? null,
+			barcodes: baseBarcodes,
+			unitId: data.unitId?.trim() || null,
+			unitName: data.unitName?.trim() || null,
 			attributes: data.attributes,
 			displayName: data.displayName.trim(),
 			price: data.price,
@@ -687,7 +692,7 @@ export class ProductAdminService {
 			trackLot: data.trackLot ?? false,
 			trackExpiry: data.trackExpiry ?? false,
 			trackSerial: data.trackSerial ?? false,
-			units: data.units ?? null,
+			units: validatedUnits.units,
 			lowStockThreshold: data.lowStockThreshold ?? null,
 			imageUrl: data.imageUrl ?? null,
 			status: data.status ?? 'active',
@@ -696,11 +701,17 @@ export class ProductAdminService {
 			deletedAt: null
 		};
 
+		const claimed = await claimBarcodeOwners(collectBarcodeOwners(documentKey, variantDoc));
+		if (!claimed.ok) return { success: false, messages: adminMessages.barcodeConflict };
 		try {
 			const res = await cbVariants.document.create({ documentKey, content: variantDoc });
-			if (!res.ok) return { success: false, messages: adminMessages.variantCreateFailed };
+			if (!res.ok) {
+				await releaseBarcodeOwners(collectBarcodeOwners(documentKey, variantDoc).keys(), documentKey);
+				return { success: false, messages: adminMessages.variantCreateFailed };
+			}
 			return { success: true, messages: { vi: 'Tạo biến thể thành công', en: 'Variant created successfully' }, documentKey };
 		} catch {
+			await releaseBarcodeOwners(collectBarcodeOwners(documentKey, variantDoc).keys(), documentKey);
 			return { success: false, messages: adminMessages.variantCreateFailed };
 		}
 	}
@@ -711,6 +722,9 @@ export class ProductAdminService {
 		data: {
 			sku?: string;
 			barcode?: string | null;
+			barcodes?: string[] | null;
+			unitId?: string | null;
+			unitName?: string | null;
 			attributes?: Record<string, string>;
 			displayName?: string;
 			price?: number;
@@ -745,7 +759,20 @@ export class ProductAdminService {
 
 		const updatePayload: Partial<ProductVariant> = { updatedAt: new Date().toISOString() };
 		if (data.sku !== undefined) updatePayload.sku = data.sku.trim().toUpperCase();
-		if (data.barcode !== undefined) updatePayload.barcode = data.barcode;
+		if (data.barcodes !== undefined || data.barcode !== undefined) {
+			const parsed = parseBarcodeInput(data.barcodes !== undefined ? data.barcodes : data.barcode);
+			if (parsed === null) return { success: false, messages: adminMessages.unitInvalid };
+			updatePayload.barcodes = parsed;
+			updatePayload.barcode = parsed[0] ?? null;
+		}
+		if (data.unitId !== undefined) {
+			if (data.unitId !== null && !data.unitId.trim()) return { success: false, messages: adminMessages.unitInvalid };
+			updatePayload.unitId = data.unitId?.trim() || null;
+		}
+		if (data.unitName !== undefined) {
+			if (data.unitName !== null && !data.unitName.trim()) return { success: false, messages: adminMessages.unitInvalid };
+			updatePayload.unitName = data.unitName?.trim() || null;
+		}
 		if (data.attributes !== undefined) updatePayload.attributes = data.attributes;
 		if (data.displayName !== undefined) updatePayload.displayName = data.displayName.trim();
 		if (data.price !== undefined) updatePayload.price = data.price;
@@ -754,16 +781,41 @@ export class ProductAdminService {
 		if (data.trackLot !== undefined) updatePayload.trackLot = data.trackLot;
 		if (data.trackExpiry !== undefined) updatePayload.trackExpiry = data.trackExpiry;
 		if (data.trackSerial !== undefined) updatePayload.trackSerial = data.trackSerial;
-		if (data.units !== undefined) updatePayload.units = data.units;
+		if (data.units !== undefined) {
+			const validated = normalizeVariantUnits(data.units ?? []);
+			if (!validated.ok) return { success: false, messages: validated.reason === 'duplicate' ? adminMessages.unitDuplicate : adminMessages.unitInvalid };
+			updatePayload.units = validated.units;
+		}
 		if (data.lowStockThreshold !== undefined) updatePayload.lowStockThreshold = data.lowStockThreshold;
 		if (data.imageUrl !== undefined) updatePayload.imageUrl = data.imageUrl;
 		if (data.status !== undefined) updatePayload.status = data.status;
 
+		const nextDocument = { ...target.data, ...updatePayload };
+		const oldOwners = collectBarcodeOwners(documentKey, target.data);
+		const newOwners = collectBarcodeOwners(documentKey, nextDocument);
+		const toClaim = new Map([...newOwners].filter(([code, owner]) => {
+			const old = oldOwners.get(code);
+			return !old || old.unitId !== owner.unitId || old.unitName !== owner.unitName;
+		}));
+		if ([...newOwners.keys()].some((code) => [...newOwners.values()].filter((owner) => owner.unitId !== newOwners.get(code)?.unitId).length > 0)) {
+			return { success: false, messages: adminMessages.barcodeConflict };
+		}
+		const claimed = await claimBarcodeOwners(toClaim);
+		if (!claimed.ok) return { success: false, messages: adminMessages.barcodeConflict };
+		const toRelease = [...oldOwners].filter(([code, owner]) => {
+			const next = newOwners.get(code);
+			return !next || next.unitId !== owner.unitId;
+		}).map(([code]) => code);
 		try {
 			const res = await cbVariants.document.update({ documentKey, content: updatePayload as ProductVariant });
-			if (!res.ok) return { success: false, messages: adminMessages.variantUpdateFailed };
+			if (!res.ok) {
+				await releaseBarcodeOwners(toClaim.keys(), documentKey);
+				return { success: false, messages: adminMessages.variantUpdateFailed };
+			}
+			await releaseBarcodeOwners(toRelease, documentKey);
 			return { success: true, messages: { vi: 'Cập nhật biến thể thành công', en: 'Variant updated successfully' } };
 		} catch {
+			await releaseBarcodeOwners(toClaim.keys(), documentKey);
 			return { success: false, messages: adminMessages.variantUpdateFailed };
 		}
 	}
@@ -794,6 +846,7 @@ export class ProductAdminService {
 				content: { deletedAt: new Date().toISOString(), status: 'discontinued' } as Partial<ProductVariant> as ProductVariant
 			});
 			if (!res.ok) return { success: false, messages: adminMessages.variantDeleteFailed };
+			await releaseBarcodeOwners(collectBarcodeOwners(documentKey, target.data).keys(), documentKey);
 			return { success: true, messages: { vi: 'Xoá biến thể thành công', en: 'Variant deleted successfully' } };
 		} catch {
 			return { success: false, messages: adminMessages.variantDeleteFailed };

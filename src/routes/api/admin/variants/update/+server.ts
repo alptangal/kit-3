@@ -23,6 +23,9 @@ export const POST: RequestHandler = async (event) => {
 			documentKey: string;
 			sku?: string;
 			barcode?: string | null;
+			barcodes?: string[] | null;
+			unitId?: string | null;
+			unitName?: string | null;
 			attributes?: Record<string, string>;
 			displayName?: string;
 			price?: number;
@@ -30,6 +33,7 @@ export const POST: RequestHandler = async (event) => {
 			weight?: number | null;
 			trackLot?: boolean;
 			trackExpiry?: boolean;
+			trackSerial?: boolean;
 			lowStockThreshold?: number | null;
 			imageUrl?: string | null;
 			units?: VariantUnit[];

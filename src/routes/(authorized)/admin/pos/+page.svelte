@@ -16,6 +16,8 @@
 		_id: string;
 		sku?: string;
 		barcode?: string;
+		barcodes?: string[];
+		unitId?: string | null;
 		displayName?: string;
 		price?: number;
 		imageUrl?: string;
@@ -26,7 +28,7 @@
 		/** Số serial 'in_stock' tại branch (chỉ variant trackSerial) — 0 → hết serial. */
 		serialStock?: number;
 		/** Đơn vị quy đổi (P2): [{ name, factor, price? }] — đơn vị đầu = base. */
-		units?: Array<{ name: string; factor: number; price?: number | null }>;
+		units?: Array<{ unitId?: string | null; name: string; factor: number; price?: number | null; barcodes?: string[] }>;
 	}
 
 	interface BranchOption {
@@ -59,7 +61,9 @@
 		attributes?: Record<string, string | number | undefined>;
 		/** Serial/IMEI đã chọn (variant trackSerial) — số lượng = quantity. */
 		serials?: string[];
-		/** Đơn vị bán (P2): index trong variant.units — undefined = đơn vị base. */
+		/** Đơn vị bán theo catalog ID; unitId rỗng = base. */
+		unitId?: string | null;
+		/** Index tương thích đơn hàng cũ, không dùng làm identity mới. */
 		unitIndex?: number;
 		/** Hệ số quy đổi (1 đơn vị bán = bao nhiêu đơn vị base). */
 		unitFactor?: number;
@@ -481,7 +485,7 @@
 			void openSerialPicker(row, 1, undefined);
 			return;
 		}
-		const existing = cart.find((l) => l.variantId === row._id && (l.unitIndex ?? 0) === unitIndex);
+		const existing = cart.find((l) => l.variantId === row._id && (l.unitId ?? null) === (unitIndex > 0 ? (unit?.unitId ?? null) : null));
 		if (existing) {
 			existing.quantity += 1;
 		} else {
@@ -495,6 +499,7 @@
 				stock: row.stock,
 				attributes: row.attributes,
 				unitIndex: unitIndex > 0 ? unitIndex : undefined,
+				unitId: unitIndex > 0 ? (unit?.unitId ?? null) : null,
 				unitFactor: factor,
 				unitName: unit && unitIndex > 0 ? unit.name : undefined
 			});
@@ -623,9 +628,9 @@
 		void openSerialPicker(row, line.quantity, line);
 	}
 
-	function removeCartLine(variantId: string, unitIndex = 0) {
+	function removeCartLine(variantId: string, unitId?: string | null, unitIndex = 0) {
 		// P2: xoá đúng dòng theo variant + đơn vị (bán lẻ và bán lốc là 2 dòng riêng)
-		cart = cart.filter((l) => !(l.variantId === variantId && (l.unitIndex ?? 0) === unitIndex));
+		cart = cart.filter((l) => !(l.variantId === variantId && (l.unitId ?? null) === (unitId ?? null) && (unitId !== undefined || (l.unitIndex ?? 0) === unitIndex)));
 		if (selectedLineId === variantId) selectedLineId = undefined;
 	}
 
@@ -685,9 +690,15 @@
 				encryptionKeys
 			);
 			if (response.ok) {
-				const items = ((response.data as { items?: VariantRow[] })?.items ?? []) as (VariantRow & { barcode?: string })[];
-				const hit = items.find((item) => item.barcode === code) ?? items[0];
-				if (hit) addVariantToCart(hit);
+				const items = (response.data as { items?: VariantRow[] })?.items ?? [];
+				const normalized = code.trim().toUpperCase();
+				const matches = items.flatMap((item) => {
+					if ([...(item.barcodes ?? []), item.barcode].some((value) => value?.trim().toUpperCase() === normalized)) return [{ item, unitIndex: 0 }];
+					return (item.units ?? []).flatMap((unit, index) => index > 0 && (unit.barcodes ?? []).some((value) => value.trim().toUpperCase() === normalized) ? [{ item, unitIndex: index }] : []);
+				});
+				const match = matches[0];
+				if (match && matches.length === 1) addVariantToCart(match.item, match.unitIndex);
+				else if (matches.length > 1) showToast(resolveServerMessage(undefined, lang, pageContents.states.operationFailed), 'error');
 				else showToast(resolveServerMessage(undefined, lang, pageContents.states.notFound), 'warning');
 			}
 		} finally {
@@ -922,6 +933,7 @@
 					lineDiscount: line.lineDiscount > 0 ? clampLineDiscount(line) : undefined,
 					serials: line.serials && line.serials.length > 0 ? line.serials : undefined,
 					unitIndex: line.unitIndex,
+					unitId: line.unitId,
 					unitFactor: line.unitFactor
 				})),
 				payments: payments.map((line, i) => ({
@@ -1081,6 +1093,8 @@
 						type="barcode"
 						bind:codes={scannedCodes}
 						beepOn
+						cameraOn
+						importOn
 						placeholder={pageContents.search.scanLabel[lang]}
 						data-test="pos-barcode-input"
 					/>
@@ -1166,7 +1180,7 @@
 				<p class="pos-hint" data-test="pos-cart-empty">{pageContents.cart.empty[lang]}</p>
 			{:else}
 				<div class="pos-cart-list" data-test="pos-cart-list">
-					{#each cart as line (line.variantId + ':' + (line.unitIndex ?? 0))}
+					{#each cart as line (line.variantId + ':' + (line.unitId ?? line.unitIndex ?? 0))}
 						<div class="pos-cart-line" class:pos-cart-line--selected={selectedLineId === line.variantId} data-test="pos-cart-line">
 							<div class="pos-line-info">
 								<span class="pos-line-name">
@@ -1231,7 +1245,7 @@
 									color="error"
 									variant="ghost"
 									size="sm"
-									onClick={() => removeCartLine(line.variantId, line.unitIndex ?? 0)}
+									onClick={() => removeCartLine(line.variantId, line.unitId, line.unitIndex ?? 0)}
 									data-test="pos-remove-line"
 									aria-label={pageContents.cart.removeLine[lang]}
 								>

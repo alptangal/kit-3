@@ -6,8 +6,9 @@
 	// không bao giờ render. Chuyển sang encryption.fetchSecure POST.
 	import { onMount, flushSync, tick } from 'svelte';
 	import { AlertDialog, Button, DataTable, Pagination, Spinner } from '$components/element';
-	import { ImageUpload, Input, Label, TextField, Select, Textarea } from '$components/form';
+	import { Input, Label, TextField, Select, Textarea } from '$components/form';
 	import { Checkbox } from '$components/form/checkbox';
+	import ProductDetailPanel from '$components/admin/catalog/ProductDetailPanel.svelte';
 	import { Modal } from '$components/modal';
 	import { ModalContainer } from '$components/modal/Container';
 	import { ModalHeader } from '$components/modal/Header';
@@ -746,6 +747,23 @@ let searching = $state(false);
 	// đóng qua Escape/backdrop phải sync ngược về parent, one-way sẽ hở).
 	let modalOpen = $state(false);
 	let editingProduct = $state<ProductListItem | null>(null);
+	const productDetailLabels = $derived({
+		name: pageContents.nameLabel,
+		description: pageContents.descLabel,
+		category: pageContents.categoryLabel,
+		brand: pageContents.brandLabel,
+		image: pageContents.imageLabel,
+		status: pageContents.statusLabel,
+		hasVariants: pageContents.hasVariantsLabel,
+		attributeName: pageContents.attrNamePlaceholder,
+		attributeValues: pageContents.attrValuesPlaceholder,
+		addAttribute: pageContents.addAttr,
+		createOption: pageContents.quickCreate.createNew,
+		fullscreenCrumbs: [
+			{ label: pageContents.title[lang], kind: 'crumb' as const },
+			{ label: editingProduct ? pageContents.editTitle[lang] : pageContents.createTitle[lang], kind: 'current' as const }
+		]
+	});
 	let formErrors = $state<Record<string, string>>({});
 	let formSubmitting = $state(false);
 
@@ -1866,176 +1884,24 @@ let searching = $state(false);
 				</div>
 			</ModalHeader>
 			<ModalBody class="modal-body">
-				<TextField name="product-name" required>
-					<Label>{pageContents.nameLabel[lang]}</Label>
-					<Input
-						bind:value={formData.name}
-						placeholder={lang === 'vi' ? 'Nhập tên sản phẩm' : 'Enter product name'}
-					/>
-					{#if formErrors.name}
-						<span class="field-error" role="alert">{formErrors.name}</span>
-					{/if}
-				</TextField>
-
-				<TextField name="product-description">
-					<Label>{pageContents.descLabel[lang]}</Label>
-					<Textarea
-						bind:value={formData.description}
-						rows={3}
-						placeholder={{ vi: 'Nhập mô tả sản phẩm…', en: 'Enter product description…' }}
-					/>
-				</TextField>
-
-				<div class="grid-2">
-					<TextField name="product-category">
-						<Label>{pageContents.categoryLabel[lang]}</Label>
-						<Select
-							class="modal-filter-select"
-							bind:value={formData.categoryId}
-							options={categorySelectOptions}
-							searchable
-							clearable
-							placeholder="—"
-							name="product-category"
-							fullscreen={isMobile}
-							fullscreenCrumbs={[
-								{ label: pageContents.title[lang], kind: 'crumb' },
-								{ label: editingProduct ? pageContents.editTitle[lang] : pageContents.createTitle[lang], kind: 'current' }
-							]}
-							fullscreenCrumbTap={(i) => {
-								if (i === 0) closeGuard.attemptClose();
-							}}
-							remoteSearch
-							loadOptions={(query) => fetchRemoteOptions('category', query)}
-							allowCreate
-							createOptionLabel={pageContents.quickCreate.createNew[lang]}
-							onOptionCreate={(value) =>
-								openQuickCreate('category', value, 'categoryId', async () => {
-									await fetchOptions();
-								})}
-							onTriggerDetail={() => openEntityEdit('category', 'categoryId')}
-							data-test="products-modal-category"
-						/>
-					</TextField>
-					<TextField name="product-brand">
-						<Label>{pageContents.brandLabel[lang]}</Label>
-						<Select
-							class="modal-filter-select"
-							bind:value={formData.brandId}
-							options={brandSelectOptions}
-							searchable
-							clearable
-							placeholder="—"
-							name="product-brand"
-							fullscreen={isMobile}
-							fullscreenCrumbs={[
-								{ label: pageContents.title[lang], kind: 'crumb' },
-								{ label: editingProduct ? pageContents.editTitle[lang] : pageContents.createTitle[lang], kind: 'current' }
-							]}
-							fullscreenCrumbTap={(i) => {
-								if (i === 0) closeGuard.attemptClose();
-							}}
-							remoteSearch
-							loadOptions={(query) => fetchRemoteOptions('brand', query)}
-							allowCreate
-							createOptionLabel={pageContents.quickCreate.createNew[lang]}
-							onOptionCreate={(value) =>
-								openQuickCreate('brand', value, 'brandId', async () => {
-									await fetchOptions();
-								})}
-							onTriggerDetail={() => openEntityEdit('brand', 'brandId')}
-							data-test="products-modal-brand"
-						/>
-					</TextField>
-				</div>
-
-				<div class="grid-2">
-					<TextField name="product-image" class="product-image-field">
-						<!-- SỬA: dùng ImageUpload (upload thẳng hosting ngoài + preview + xoá)
-						     thay URL input tay — vẫn bind cùng field formData.imageUrl.
-						     BỎ Label bọc ngoài: ImageUpload đã render label riêng (trước đó
-						     label lặp 2 lần — ui-checker bắt ở screenshot verify). -->
-						<ImageUpload bind:value={formData.imageUrl} label={pageContents.imageLabel[lang]} disabled={loading} />
-					</TextField>
-					<TextField name="product-status">
-						<Label>{pageContents.statusLabel[lang]}</Label>
-						<Select bind:value={formData.status} options={productStatusOptions} clearable={false} name="product-status" />
-					</TextField>
-				</div>
-
-				<div class="variant-block">
-					<div class="variant-toggle">
-						<Checkbox bind:checked={formData.hasVariants}>
-							{pageContents.hasVariantsLabel[lang]}
-						</Checkbox>
-					</div>
-					{#if formData.hasVariants}
-						<div class="variant-rows">
-							{#each Object.entries(formData.variantAttributes) as [attrName, values], i (attrName)}
-								<div class="variant-row">
-									<Input
-										class="attr-input"
-										placeholder={pageContents.attrNamePlaceholder[lang]}
-										value={attrName}
-										events={[
-											{
-												events: {
-													input(e) {
-														const newName = ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '';
-														if (newName !== attrName) {
-															const newAttrs = { ...formData.variantAttributes };
-															delete newAttrs[attrName];
-															if (newName) newAttrs[newName] = values;
-															formData.variantAttributes = newAttrs;
-														}
-													}
-												}
-											}
-										]}
-									/>
-									<Input
-										class="attr-input"
-										placeholder={pageContents.attrValuesPlaceholder[lang]}
-										value={values.join(', ')}
-										events={[
-											{
-												events: {
-													input(e) {
-														const raw = ((e as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '';
-														const newValues = raw
-															.split(',')
-															.map((v) => v.trim())
-															.filter(Boolean);
-														formData.variantAttributes = { ...formData.variantAttributes, [attrName]: newValues };
-													}
-												}
-											}
-										]}
-									/>
-									<Button
-										variant="ghost"
-										size="sm"
-										color="error"
-										onClick={() => {
-											const newAttrs = { ...formData.variantAttributes };
-											delete newAttrs[attrName];
-											formData.variantAttributes = newAttrs;
-										}}
-										aria-label="Remove attribute"
-									>
-										✕
-									</Button>
-								</div>
-							{/each}
-							<Button variant="outline" size="sm" onClick={addAttribute}>
-								{pageContents.addAttr[lang]}
-							</Button>
-							{#if formErrors.variantAttributes}
-								<span class="field-error" role="alert">{formErrors.variantAttributes}</span>
-							{/if}
-						</div>
-					{/if}
-				</div>
+				<ProductDetailPanel
+					bind:value={formData}
+					labels={productDetailLabels}
+					{lang}
+					categoryOptions={categorySelectOptions}
+					brandOptions={brandSelectOptions}
+					statusOptions={productStatusOptions}
+					errors={formErrors}
+					disabled={loading}
+					fullscreen={isMobile}
+					onCategoryLoad={(query) => fetchRemoteOptions('category', query)}
+					onBrandLoad={(query) => fetchRemoteOptions('brand', query)}
+					onCategoryCreate={(value) => openQuickCreate('category', value, 'categoryId', fetchOptions)}
+					onBrandCreate={(value) => openQuickCreate('brand', value, 'brandId', fetchOptions)}
+					onCategoryDetail={() => openEntityEdit('category', 'categoryId')}
+					onBrandDetail={() => openEntityEdit('brand', 'brandId')}
+					onFullscreenCrumbTap={(index) => { if (index === 0) closeGuard.attemptClose(); }}
+				/>
 			</ModalBody>
 			<ModalFooter class="modal-footer">
 				{#if editingProduct}
@@ -2822,66 +2688,6 @@ let searching = $state(false);
 		color: var(--foreground);
 	}
 
-	.grid-2 {
-		display: grid;
-		gap: 1rem;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-
-		@media (max-width: 640px) {
-			grid-template-columns: 1fr;
-		}
-	}
-
-	.field-error {
-		display: block;
-		font-size: 0.75rem;
-		color: var(--danger, #ef4444);
-		margin-top: 0.25rem;
-	}
-
-	// Component Select trong modal (searchable category/brand): class đặt trên
-	// .select-root; trigger style khớp .modal-select.
-	/* class đặt trên component Select (hash khác) — B53.2: phải :global top-level */
-	/* class đặt trên component Select (hash khác) — B53.2: :global() FULL-qualified */
-	:global(.modal-filter-select) {
-		width: 100%;
-	}
-
-	:global(.modal-filter-select .select-trigger) {
-		width: 100%;
-		border-radius: 0.5rem;
-		border: 1px solid var(--default-300);
-		background: var(--background);
-		font: inherit;
-	}
-
-	.variant-row :global(.input-root) {
-		flex: 1;
-		min-width: 0;
-	}
-
-	.variant-block {
-		border: 1px solid var(--default-300);
-		border-radius: 0.75rem;
-		padding: 0.875rem;
-		display: flex;
-		flex-direction: column;
-		gap: 0.75rem;
-	}
-
-	.variant-rows {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		align-items: flex-start;
-	}
-
-	.variant-row {
-		display: flex;
-		gap: 0.5rem;
-		align-items: center;
-		width: 100%;
-	}
 
 	// B55: spacer đẩy nhóm Cancel/Save sang phải trong ModalFooter (scope khác
 	// nên :global full — pattern suppliers .supplier-footer-spacer).

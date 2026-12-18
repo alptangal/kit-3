@@ -17,9 +17,11 @@ export const POST: RequestHandler = async (event) => {
 		const read = await readAdminRequest<{
 			documentKey: string;
 			unit: {
+				unitId?: string | null;
 				name: string;
 				factor: number;
 				price: number | null;
+				barcodes: string[];
 			};
 		}>(event);
 		if (!read.ok) return read.response;
@@ -46,7 +48,7 @@ export const POST: RequestHandler = async (event) => {
 
 		void broadcastDbChange({ collection: 'variants', action: 'update', by: actor?.userId });
 
-		return respond({ ok: true, message: result.messages });
+		return respond({ ok: true, message: result.messages, data: { unit: result.unit, variant: result.variant } });
 	} catch (e) {
 		console.error('[POST /api/admin/variants/append-unit]', e);
 		if (respond) {

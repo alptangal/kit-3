@@ -1,0 +1,331 @@
+<script lang="ts" module>
+	import type { Snippet } from 'svelte';
+	import type { SelectOption } from '$components/form/select/_interface';
+	import type {
+		VariantFormData,
+		VariantSubmitResult,
+		VariantUnitOption,
+		VariantValidationIssue
+	} from './variant-form';
+
+	export interface BarcodeConflict {
+		code: string;
+		unitKey?: string;
+		message: string;
+		owner?: { kind: 'variant' | 'unit' | 'product'; id: string; label?: string };
+	}
+
+	export interface VariantDetailPanelProps {
+		value: VariantFormData;
+		errors: Record<string, string>;
+		isMobile: boolean;
+		lang: 'vi' | 'en';
+		productOptions: SelectOption[];
+		productKeyword: string;
+		profitPercent: number | null;
+		latestPriceHint?: { label: string; title?: string; visible: boolean };
+		onApplyLatestPrice?: () => void;
+		statusOptions: SelectOption[];
+		unitOptions?: VariantUnitOption[];
+		productCrumbs?: Array<{ label: string; kind: 'crumb' | 'current' }>;
+		onProductCrumbTap?: (index: number) => void;
+		loadProductOptions: (query?: string) => Promise<SelectOption[]>;
+		onProductCreate: (value: string) => void;
+		onProductDetail: () => void;
+		validateBarcodes?: (result: VariantSubmitResult) => Promise<BarcodeConflict[] | void> | BarcodeConflict[] | void;
+		image?: Snippet;
+	}
+</script>
+
+<script lang="ts">
+	import { Button } from '$components/element';
+	import { Checkbox, Label } from '$components/form';
+	import Input from '$components/form/input/Main.svelte';
+	import Select from '$components/form/select/Main.svelte';
+	import TextField from '$components/form/textField/Main.svelte';
+	import {
+		createVariantUnit,
+		getVariantUnitOptions,
+		unitMatchesOption,
+		validateAndBuildVariantSubmit
+	} from './variant-form';
+
+	let {
+		value = $bindable(),
+		errors = $bindable({}),
+		isMobile,
+		lang,
+		productOptions,
+		productKeyword = $bindable(''),
+		profitPercent,
+		latestPriceHint,
+		onApplyLatestPrice,
+		statusOptions,
+		unitOptions = [],
+		productCrumbs = [],
+		onProductCrumbTap,
+		loadProductOptions,
+		onProductCreate,
+		onProductDetail,
+		validateBarcodes,
+		image
+	}: VariantDetailPanelProps = $props();
+
+	let validationIssues = $state<VariantValidationIssue[]>([]);
+	let barcodeConflicts = $state<BarcodeConflict[]>([]);
+
+	const text = $derived(
+		lang === 'vi'
+			? {
+					product: 'Sản phẩm', productPlaceholder: 'Tất cả sản phẩm', createProduct: 'Tạo mới',
+					sku: 'Mã SKU', skuPlaceholder: 'Nhập SKU', barcode: 'Mã vạch / QR', barcodePlaceholder: 'Nhập mã rồi Enter',
+					displayName: 'Tên hiển thị', displayNamePlaceholder: 'Nhập tên hiển thị', price: 'Giá bán', costPrice: 'Giá vốn',
+					weight: 'Trọng lượng (g)', attributes: 'Thuộc tính', addAttribute: 'Thêm thuộc tính', attributeName: 'Tên thuộc tính (vd: Size)',
+					attributeValue: 'Giá trị (vd: M)', inventory: 'Nâng cao', trackLot: 'Theo dõi lô', trackExpiry: 'Theo dõi hạn dùng',
+					trackSerial: 'Theo dõi serial/IMEI', lowStock: 'Ngưỡng tồn kho thấp', status: 'Trạng thái', units: 'Đơn vị quy đổi',
+					unitsDescription: 'Dòng đầu là đơn vị gốc (hệ số 1, khoá cố định). Hệ số = số đơn vị gốc trong 1 đơn vị này (vd: Lốc = 6).',
+					addUnit: 'Thêm đơn vị', unitName: 'Tên đơn vị (vd: Lốc)', factor: 'Hệ số', unitPrice: 'Giá bán', unitBarcodes: 'Mã vạch / QR của đơn vị',
+					unitNameRequired: 'Chọn hoặc nhập đơn vị tính', baseFactorMustBeOne: 'Đơn vị gốc phải có hệ số 1',
+					unitFactorMustBeGreaterThanOne: 'Hệ số phải là số nguyên lớn hơn 1', unitDuplicate: 'Đơn vị này đã được chọn ở dòng khác',
+					baseUnitDuplicate: 'Không được trùng đơn vị gốc', barcodeDuplicateBase: 'Mã đã thuộc biến thể cơ sở', barcodeDuplicateUnit: 'Mã đã thuộc đơn vị khác',
+					removeAttribute: 'Xoá thuộc tính', removeUnit: 'Xoá đơn vị', profit: 'Lợi nhuận'
+				}
+			: {
+					product: 'Product', productPlaceholder: 'All Products', createProduct: 'Create new',
+					sku: 'SKU', skuPlaceholder: 'Enter SKU', barcode: 'Barcode / QR', barcodePlaceholder: 'Enter a code and press Enter',
+					displayName: 'Display Name', displayNamePlaceholder: 'Enter display name', price: 'Price', costPrice: 'Cost Price',
+					weight: 'Weight (g)', attributes: 'Attributes', addAttribute: 'Add Attribute', attributeName: 'Attribute (e.g., Size)',
+					attributeValue: 'Value (e.g., M)', inventory: 'Advanced', trackLot: 'Track Lots', trackExpiry: 'Track Expiry',
+					trackSerial: 'Track Serial/IMEI', lowStock: 'Low Stock Threshold', status: 'Status', units: 'Unit conversions',
+					unitsDescription: 'First row is the base unit (factor 1, locked). Factor = base units per this unit (e.g. Pack = 6).',
+					addUnit: 'Add unit', unitName: 'Unit name (e.g. Pack)', factor: 'Factor', unitPrice: 'Price', unitBarcodes: 'Unit barcodes / QR',
+					unitNameRequired: 'Select or enter a unit', baseFactorMustBeOne: 'The base unit must have factor 1',
+					unitFactorMustBeGreaterThanOne: 'Factor must be an integer greater than 1', unitDuplicate: 'This unit is already selected in another row',
+					baseUnitDuplicate: 'This cannot duplicate the base unit', barcodeDuplicateBase: 'This code belongs to the base variant', barcodeDuplicateUnit: 'This code belongs to another unit',
+					removeAttribute: 'Remove attribute', removeUnit: 'Remove unit', profit: 'Profit'
+				}
+	);
+
+	const allUnitOptions = $derived.by(() => {
+		const options = [...unitOptions];
+		for (const unit of value.units) {
+			if (!unit.name.trim()) continue;
+			const matchingOption = options.find((option) => unitMatchesOption(unit, option));
+			if (matchingOption) continue;
+			options.push({ value: unit.selection || `legacy:${unit.name}`, label: unit.name, unitId: unit.unitId || undefined, name: unit.name });
+		}
+		return options;
+	});
+
+	function issueText(issue: VariantValidationIssue | BarcodeConflict) {
+		if (issue.message in text) return text[issue.message as keyof typeof text] as string;
+		return issue.message;
+	}
+
+	function unitErrors(key: string) {
+		return [...validationIssues.filter((issue) => issue.unitKey === key), ...barcodeConflicts.filter((issue) => issue.unitKey === key)];
+	}
+
+	function clearUnitIssue(key: string) {
+		validationIssues = validationIssues.filter((issue) => issue.unitKey !== key);
+		barcodeConflicts = barcodeConflicts.filter((issue) => issue.unitKey !== key);
+	}
+
+	async function barcodeExists(code: string, unitKey?: string, previousCode?: string) {
+		if (code === previousCode) return true;
+		const current = validateAndBuildVariantSubmit(value);
+		const duplicate = current.issues.find((issue) => issue.barcode === code);
+		barcodeConflicts = barcodeConflicts.filter((issue) => issue.code !== code);
+		if (duplicate) return lang === 'vi' ? 'Mã này đã được dùng trong form' : 'This code is already used in this form';
+		if (!validateBarcodes) return true;
+		const unit = unitKey ? value.units.find((item) => item.key === unitKey) : undefined;
+		const probe = { ...current, data: { ...current.data, barcodes: unitKey ? [] : [code], units: unit ? current.data.units.filter((candidate) => (candidate.unitId || candidate.name) === (unit.unitId || unit.name)) : [] } };
+		const conflicts = await validateBarcodes(probe);
+		if (conflicts?.length) { barcodeConflicts = [...barcodeConflicts.filter((issue) => issue.code !== code), ...conflicts]; return conflicts[0].message; }
+		return true;
+	}
+
+	function chooseUnit(key: string, selected: string | string[]) {
+		if (Array.isArray(selected)) return;
+		const unit = value.units.find((item) => item.key === key);
+		const option = allUnitOptions.find((item) => item.value === selected);
+		if (!unit || !option) return;
+		unit.selection = option.value;
+		unit.unitId = option.unitId ?? '';
+		unit.name = option.name ?? option.label;
+		clearUnitIssue(key);
+	}
+
+	function addUnit() {
+		value.units = [...value.units, createVariantUnit()];
+	}
+
+	function removeUnit(key: string) {
+		value.units = value.units.filter((unit) => unit.key !== key);
+		clearUnitIssue(key);
+	}
+
+	function addAttribute() {
+		const nextIndex = Object.keys(value.attributes).length + 1;
+		value.attributes = { ...value.attributes, [`attr${nextIndex}`]: '' };
+	}
+
+	export async function validate(): Promise<VariantSubmitResult> {
+		const result = validateAndBuildVariantSubmit(value);
+		validationIssues = result.issues;
+		barcodeConflicts = [];
+		if (result.ok && validateBarcodes) {
+			const conflicts = await validateBarcodes(result);
+			if (conflicts?.length) {
+				barcodeConflicts = conflicts;
+				result.ok = false;
+				result.issues = [
+					...result.issues,
+					...conflicts.map((conflict) => ({
+						unitKey: conflict.unitKey,
+						barcode: conflict.code,
+						message: conflict.message
+					}))
+				];
+			}
+		}
+		return result;
+	}
+</script>
+
+<TextField name="variant-product" required>
+	<Label>{text.product}</Label>
+	<Select
+		class="modal-select" bind:value={value.productId} options={productOptions} remoteSearch loadOptions={loadProductOptions}
+		searchable clearable placeholder={text.productPlaceholder} fullscreen={isMobile} fullscreenCrumbs={productCrumbs}
+		fullscreenCrumbTap={onProductCrumbTap} allowCreate createOptionLabel={text.createProduct}
+		onSearch={(query) => (productKeyword = query)} onOptionCreate={onProductCreate} onTriggerDetail={onProductDetail}
+	/>
+	{#if errors.productId}<span class="field-error" role="alert">{errors.productId}</span>{/if}
+</TextField>
+
+<div class="grid-2">
+	<TextField name="variant-sku" required>
+		<Label>{text.sku}</Label>
+		<Input bind:value={value.sku} placeholder={text.skuPlaceholder} />
+		{#if errors.sku}<span class="field-error" role="alert">{errors.sku}</span>{/if}
+	</TextField>
+	<TextField name="variant-barcode">
+		<Label>{text.barcode}</Label>
+		<Input type="barcode" bind:codes={value.barcodes} validateCode={(code, previous) => barcodeExists(code, undefined, previous)} placeholder={text.barcodePlaceholder} cameraOn importOn updateOn deleteOn selectDeleteOn selectAllOn selectAllButtonOn />
+		{#each barcodeConflicts.filter((issue) => !issue.unitKey) as issue (issue.code)}<span class="field-error" role="alert">{issue.code}: {issueText(issue)}</span>{/each}
+	</TextField>
+</div>
+
+<TextField name="variant-display-name" required>
+	<Label>{text.displayName}</Label>
+	<Input bind:value={value.displayName} placeholder={text.displayNamePlaceholder} />
+	{#if errors.displayName}<span class="field-error" role="alert">{errors.displayName}</span>{/if}
+</TextField>
+
+<div class="grid-2">
+	<TextField name="variant-price" required>
+		<Label>{text.price}</Label>
+		<Input type="number" bind:value={value.price} />
+		{#if errors.price}<span class="field-error" role="alert">{errors.price}</span>{/if}
+		{#if latestPriceHint?.visible}
+			<button type="button" class="price-hint" data-test="variant-price-hint" title={latestPriceHint.title} onclick={onApplyLatestPrice}>{latestPriceHint.label}</button>
+		{/if}
+	</TextField>
+	<TextField name="variant-cost">
+		<Label>{text.costPrice}</Label>
+		<Input type="number" bind:value={value.costPrice} />
+		{#if profitPercent !== null}<span class="profit-badge" class:profit-badge--neg={profitPercent < 0} data-test="variant-profit-percent">{text.profit}: {profitPercent > 0 ? '+' : ''}{profitPercent}%</span>{/if}
+	</TextField>
+</div>
+
+<div class="grid-2">
+	<TextField name="variant-weight"><Label>{text.weight}</Label><Input type="number" bind:value={value.weight} /></TextField>
+	<div>{@render image?.()}</div>
+</div>
+
+<fieldset class="attr-fieldset">
+	<legend class="modal-field-label">{text.attributes}</legend>
+	<div class="attr-rows">
+		{#each Object.entries(value.attributes) as [attrName, attrValue] (attrName)}
+			<div class="variant-row">
+				<Input class="attr-input" placeholder={text.attributeName} value={attrName} events={[{ events: { input(event) {
+					const newName = ((event as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '';
+					if (newName !== attrName) {
+						const next = { ...value.attributes };
+						delete next[attrName];
+						if (newName) next[newName] = attrValue;
+						value.attributes = next;
+					}
+				} } }]} />
+				<Input class="attr-input" placeholder={text.attributeValue} value={attrValue} events={[{ events: { input(event) {
+					value.attributes = { ...value.attributes, [attrName]: ((event as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '' };
+				} } }]} />
+				<Button variant="ghost" size="sm" color="error" onClick={() => { const next = { ...value.attributes }; delete next[attrName]; value.attributes = next; }} aria-label={text.removeAttribute}>✕</Button>
+			</div>
+		{/each}
+		<Button variant="outline" size="sm" onClick={addAttribute}>{text.addAttribute}</Button>
+	</div>
+</fieldset>
+
+<fieldset class="attr-fieldset">
+	<legend class="modal-field-label">{text.inventory}</legend>
+	<div class="grid-2">
+		<div class="advanced-check"><Checkbox bind:checked={value.trackLot}>{text.trackLot}</Checkbox></div>
+		<div class="advanced-check"><Checkbox bind:checked={value.trackExpiry}>{text.trackExpiry}</Checkbox></div>
+		<div class="advanced-check"><Checkbox bind:checked={value.trackSerial}>{text.trackSerial}</Checkbox></div>
+		<TextField name="variant-low-stock"><Label>{text.lowStock}</Label><Input type="number" bind:value={value.lowStockThreshold} /></TextField>
+		<TextField name="variant-status"><Label>{text.status}</Label><Select bind:value={value.status} options={statusOptions} clearable={false} name="variant-status" /></TextField>
+	</div>
+
+	<div class="units-block">
+		<div class="units-head"><span class="modal-field-label">{text.units}</span><Button variant="outline" size="sm" onClick={addUnit} data-test="variant-add-unit">{text.addUnit}</Button></div>
+		{#if value.units.length > 0}
+			<div class="units-rows">
+				{#each value.units as unit, index (unit.key)}
+					<div class="unit-card" data-test={`variant-unit-${index}`} data-unit-key={unit.key}>
+						<div class="units-row">
+							<Select
+								class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
+								placeholder={text.unitName} searchable clearable={false} disabled={index === 0} onValueChange={(selected) => chooseUnit(unit.key, selected)}
+							/>
+							<Input class="units-factor" type="number" bind:value={unit.factor} disabled={index === 0} minNumber={index === 0 ? 1 : 2} placeholder={text.factor} />
+							<Input class="units-price" type="number" bind:value={unit.price} placeholder={text.unitPrice} />
+							{#if index > 0}<Button variant="ghost" color="error" size="sm" onClick={() => removeUnit(unit.key)} aria-label={text.removeUnit}>✕</Button>{/if}
+						</div>
+						<div class="unit-barcode-field" data-test="variant-unit-barcode-input"><Label>{text.unitBarcodes}</Label><Input type="barcode" bind:codes={unit.barcodes} validateCode={(code, previous) => barcodeExists(code, unit.key, previous)} placeholder={text.barcodePlaceholder} cameraOn importOn updateOn deleteOn selectDeleteOn selectAllOn selectAllButtonOn /></div>
+						{#each unitErrors(unit.key) as issue, issueIndex (`${issue.message}-${'barcode' in issue ? issue.barcode : 'code' in issue ? issue.code : ''}-${issueIndex}`)}<span class="field-error" role="alert">{'barcode' in issue && issue.barcode ? `${issue.barcode}: ` : 'code' in issue && issue.code ? `${issue.code}: ` : ''}{issueText(issue)}</span>{/each}
+					</div>
+				{/each}
+				<p class="units-note">{text.unitsDescription}</p>
+			</div>
+		{/if}
+	</div>
+</fieldset>
+
+<style lang="scss">
+	.grid-2 { display: grid; gap: 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); @media (max-width: 640px) { grid-template-columns: 1fr; } }
+	.modal-field-label { display: block; font-size: 0.875rem; font-weight: 500; color: var(--foreground); margin-bottom: 0.5rem; }
+	.field-error { display: block; font-size: 0.75rem; color: var(--danger, #ef4444); margin-top: 0.25rem; }
+	.profit-badge { display: inline-block; font-size: 0.75rem; font-weight: 600; color: var(--success, #16a34a); margin-top: 0.25rem; &--neg { color: var(--danger, #ef4444); } }
+	.price-hint { display: inline-block; font-size: 0.75rem; color: var(--primary); background: none; border: none; padding: 0; margin-top: 0.25rem; cursor: pointer; text-decoration: underline; text-decoration-style: dotted; &:hover { text-decoration-style: solid; } }
+	.units-block { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.5rem; }
+	.units-head { display: flex; justify-content: space-between; align-items: center; }
+	.units-rows { display: flex; flex-direction: column; gap: 0.4rem; }
+	.unit-card { display: flex; flex-direction: column; gap: 0.4rem; }
+	.units-row { display: flex; align-items: center; gap: 0.4rem; }
+	.units-row :global(.select-root), .units-row :global(.input-root) { flex: 1; min-width: 0; }
+	.units-row :global(.input-root.units-factor) { flex: 0 0 5.5rem !important; }
+	.units-row :global(.input-root.units-price) { flex: 0 0 8rem !important; }
+	.units-note { font-size: 0.72rem; color: var(--muted-foreground, #6b7280); margin: 0; }
+	.variant-row :global(.input-root) { flex: 1; min-width: 0; }
+	.attr-fieldset { border: 1px solid var(--default-300); border-radius: 0.75rem; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; }
+	.attr-rows { display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start; }
+	.variant-row { display: flex; gap: 0.5rem; width: 100%; align-items: center; }
+	.advanced-check { display: flex; align-items: center; padding-top: 1.75rem; }
+	@media (max-width: 640px) {
+		.units-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+		.units-row :global(.select-root.unit-select) { grid-column: 1 / -1; width: 100%; }
+		.units-row :global(.input-root.units-factor), .units-row :global(.input-root.units-price) { width: 100%; min-width: 0; }
+	}
+</style>
