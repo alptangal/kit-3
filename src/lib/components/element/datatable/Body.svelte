@@ -1060,8 +1060,10 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.datatable-skeleton {
-			animation: none;
+		.datatable-skeleton::after {
+			animation-name: none;
+			animation-duration: 0s;
+			animation-iteration-count: 1;
 		}
 	}
 </style>

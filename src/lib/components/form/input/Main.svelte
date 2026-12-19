@@ -1153,6 +1153,35 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 						...(props.events ?? []),
 						{
 							events: {
+								// pointerdown: unified pointer event for mouse/touch/pen — responds immediately
+								pointerdown: {
+									handler(e) {
+										const ev = e as PointerEvent;
+										if (
+											configs.status.focus &&
+											!configs.ref?.contains(ev.target as HTMLElement) &&
+											!client.browser?.visualKeyboard?.ref?.contains(ev.target as HTMLElement)
+										) {
+											hideVisualNumberKb();
+										}
+									},
+									options: { capture: true, passive: false }
+								},
+								// touchstart fallback for older iOS Safari
+								touchstart: {
+									handler(e) {
+										const ev = e as TouchEvent;
+										if (
+											configs.status.focus &&
+											!configs.ref?.contains(ev.target as HTMLElement) &&
+											!client.browser?.visualKeyboard?.ref?.contains(ev.target as HTMLElement)
+										) {
+											hideVisualNumberKb();
+										}
+									},
+									options: { capture: true, passive: false }
+								},
+								// mousedown kept for desktop compatibility (non-pointer devices)
 								mousedown: {
 									handler(e) {
 										const ev = e as MouseEvent;
@@ -1325,6 +1354,35 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 						...(props.events ?? []),
 						{
 							events: {
+								// pointerdown: unified pointer event for mouse/touch/pen — responds immediately
+								pointerdown: {
+									handler(e) {
+										const ev = e as PointerEvent;
+										if (
+											configs.status.focus &&
+											!configs.ref?.contains(ev.target as HTMLElement) &&
+											!client.browser?.visualKeyboard?.ref?.contains(ev.target as HTMLElement)
+										) {
+											hideVisualNumberKb();
+										}
+									},
+									options: { capture: true, passive: false }
+								},
+								// touchstart fallback for older iOS Safari
+								touchstart: {
+									handler(e) {
+										const ev = e as TouchEvent;
+										if (
+											configs.status.focus &&
+											!configs.ref?.contains(ev.target as HTMLElement) &&
+											!client.browser?.visualKeyboard?.ref?.contains(ev.target as HTMLElement)
+										) {
+											hideVisualNumberKb();
+										}
+									},
+									options: { capture: true, passive: false }
+								},
+								// mousedown kept for desktop compatibility (non-pointer devices)
 								mousedown: {
 									handler(e) {
 										const ev = e as MouseEvent;

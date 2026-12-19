@@ -284,16 +284,49 @@
 			<div class="units-rows">
 				{#each value.units as unit, index (unit.key)}
 					<div class="unit-card" data-test={`variant-unit-${index}`} data-unit-key={unit.key}>
-						<div class="units-row">
-							<Select
-								class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
-								placeholder={text.unitName} searchable clearable={false} disabled={index === 0} onValueChange={(selected) => chooseUnit(unit.key, selected)}
-							/>
-							<Input class="units-factor" type="number" bind:value={unit.factor} disabled={index === 0} minNumber={index === 0 ? 1 : 2} placeholder={text.factor} />
-							<Input class="units-price" type="number" bind:value={unit.price} placeholder={text.unitPrice} />
-							{#if index > 0}<Button variant="ghost" color="error" size="sm" onClick={() => removeUnit(unit.key)} aria-label={text.removeUnit}>✕</Button>{/if}
-						</div>
-						<div class="unit-barcode-field" data-test="variant-unit-barcode-input"><Label>{text.unitBarcodes}</Label><Input type="barcode" bind:codes={unit.barcodes} validateCode={(code, previous) => barcodeExists(code, unit.key, previous)} placeholder={text.barcodePlaceholder} cameraOn importOn updateOn deleteOn selectDeleteOn selectAllOn selectAllButtonOn /></div>
+						{#if index === 0}
+							<!-- Base unit: compact row -->
+							<div class="units-row base-unit-row">
+								<span class="base-unit-label">{text.unitsDescription}</span>
+								<Select
+									class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
+									placeholder={text.unitName} searchable clearable={false} disabled onValueChange={(selected) => chooseUnit(unit.key, selected)}
+								/>
+								<Input class="units-factor" type="number" bind:value={unit.factor} disabled minNumber={1} placeholder={text.factor} />
+								<Input class="units-price" type="number" bind:value={unit.price} placeholder={text.unitPrice} />
+							</div>
+						{:else}
+							<!-- Extended unit: 1 row with label = factor [base unit] + barcode input inline -->
+							<div class="unit-row-extended">
+								<div class="unit-main-row">
+									<Checkbox bind:checked={unit._selected} class="unit-checkbox" aria-label={`Chọn đơn vị ${unit.name}`} />
+									<div class="unit-equation">
+										<span class="unit-name-label">{unit.name}</span>
+										<span class="unit-equals">=</span>
+										<Input class="unit-factor-input" type="number" bind:value={unit.factor} minNumber={2} placeholder={text.factor} />
+										<span class="unit-base-name">{value.units[0]?.name || ''}</span>
+									</div>
+									<Input class="unit-price-input" type="number" bind:value={unit.price} placeholder={text.unitPrice} />
+									<Button variant="ghost" color="error" size="sm" onClick={() => removeUnit(unit.key)} aria-label={text.removeUnit}>✕</Button>
+								</div>
+								<div class="unit-barcode-row">
+									<Label class="unit-barcode-label">{text.unitBarcodes}</Label>
+									<Input
+										type="barcode"
+										bind:codes={unit.barcodes}
+										validateCode={(code, previous) => barcodeExists(code, unit.key, previous)}
+										placeholder={text.barcodePlaceholder}
+										cameraOn
+										importOn
+										updateOn
+										deleteOn
+										selectDeleteOn
+										selectAllOn
+										selectAllButtonOn
+									/>
+								</div>
+							</div>
+						{/if}
 						{#each unitErrors(unit.key) as issue, issueIndex (`${issue.message}-${'barcode' in issue ? issue.barcode : 'code' in issue ? issue.code : ''}-${issueIndex}`)}<span class="field-error" role="alert">{'barcode' in issue && issue.barcode ? `${issue.barcode}: ` : 'code' in issue && issue.code ? `${issue.code}: ` : ''}{issueText(issue)}</span>{/each}
 					</div>
 				{/each}
@@ -327,5 +360,122 @@
 		.units-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
 		.units-row :global(.select-root.unit-select) { grid-column: 1 / -1; width: 100%; }
 		.units-row :global(.input-root.units-factor), .units-row :global(.input-root.units-price) { width: 100%; min-width: 0; }
+	}
+
+	/* New unit row styles for extended units */
+	.base-unit-row {
+		gap: 0.5rem;
+	}
+
+	.base-unit-label {
+		font-size: 0.72rem;
+		color: var(--muted-foreground, #6b7280);
+		flex: 1;
+		min-width: 0;
+	}
+
+	.unit-row-extended {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+	}
+
+	.unit-main-row {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+
+	.unit-checkbox {
+		flex-shrink: 0;
+	}
+
+	.unit-equation {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		flex: 1;
+		min-width: 0;
+	}
+
+	.unit-name-label {
+		font-weight: 500;
+		color: var(--foreground);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.unit-equals {
+		color: var(--muted-foreground, #6b7280);
+		font-size: 0.875rem;
+	}
+
+	.unit-factor-input {
+		flex: 0 0 5rem !important;
+	}
+
+	.unit-base-name {
+		color: var(--muted-foreground, #6b7280);
+		font-size: 0.8125rem;
+		white-space: nowrap;
+	}
+
+	.unit-price-input {
+		flex: 0 0 7rem !important;
+	}
+
+	.unit-barcode-row {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding-left: calc(1.5rem + 0.4rem); /* align with equation start */
+	}
+
+	.unit-barcode-label {
+		font-size: 0.75rem;
+		font-weight: 500;
+		color: var(--muted-foreground, #6b7280);
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+
+	@media (max-width: 640px) {
+		.unit-main-row {
+			display: grid;
+			grid-template-columns: auto 1fr auto;
+			gap: 0.35rem;
+			align-items: center;
+		}
+
+		.unit-equation {
+			grid-column: 1 / -1;
+			justify-content: start;
+		}
+
+		.unit-factor-input {
+			flex: 1 !important;
+			min-width: 0;
+		}
+
+		.unit-price-input {
+			flex: 1 !important;
+			min-width: 0;
+		}
+
+		.unit-barcode-row {
+			padding-left: 0;
+			flex-direction: column;
+			align-items: stretch;
+			gap: 0.25rem;
+		}
+
+		.unit-barcode-label {
+			text-align: left;
+		}
+
+		.unit-barcode-row :global(.input-root) {
+			width: 100%;
+		}
 	}
 </style>

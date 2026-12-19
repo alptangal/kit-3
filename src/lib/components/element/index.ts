@@ -196,5 +196,7 @@ export type {
 export { default as Alert } from './alert/Main.svelte';
 export type { AlertConfigs, AlertProps } from './alert/_interface';
 
+export { default as BarcodeScanner } from './BarcodeScanner.svelte';
+
 export { Toggle } from './toggle/index.ts';
 export type { ToggleProps, ToggleConfigs, ToggleVariant, ToggleSize } from './toggle/index.ts';

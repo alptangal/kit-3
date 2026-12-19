@@ -82,6 +82,16 @@
 		if (syncVersion > 0) scheduleSync();
 	});
 
+	// Hide keyboard when clicking on keyboard background (not on buttons)
+	function handleKeyboardBackgroundClick(e: MouseEvent | PointerEvent | TouchEvent) {
+		const target = e.target as HTMLElement;
+		// Only hide if clicking directly on the keyboard root (background), not on buttons
+		if (target === configs.ref) {
+			numberKeyboardState.target = null;
+			numberKeyboardState.syncVersion++;
+		}
+	}
+
 	let { ...props }: KeyboardNumberProps = $props();
 	let configs: KeyboardNumberConfigs = $state({
 		timeId: new Map(),
@@ -143,6 +153,27 @@
 		return [
 			{
 				events: {
+					// pointerdown: unified pointer event for mouse/touch/pen — responds immediately without 300ms click delay
+					pointerdown: {
+						handler(e) {
+							(e as PointerEvent).preventDefault();
+							numberKeyboardState.target?.ref?.dispatchEvent(
+								new CustomEvent<string>('keydown', { detail })
+							);
+						},
+						options: { passive: false }
+					},
+					// touchstart fallback for older iOS Safari that doesn't fire pointerdown reliably
+					touchstart: {
+						handler(e) {
+							(e as TouchEvent).preventDefault();
+							numberKeyboardState.target?.ref?.dispatchEvent(
+								new CustomEvent<string>('keydown', { detail })
+							);
+						},
+						options: { passive: false }
+					},
+					// mousedown kept for desktop compatibility (non-pointer devices)
 					mousedown: {
 						handler(e) {
 							(e as MouseEvent).preventDefault();
@@ -171,6 +202,9 @@
 	style:width={configs.width ? `${configs.width}px` : undefined}
 	style:height={configs.height ? `${configs.height}px` : undefined}
 	{@attach handleEvents(configs.event)}
+	onclick={handleKeyboardBackgroundClick}
+	onpointerdown={handleKeyboardBackgroundClick}
+	ontouchstart={handleKeyboardBackgroundClick}
 >
 	<Button {...KEY_PROPS} events={keyEvents('ac')}>AC</Button>
 	<div class="grid grid-cols-2">
@@ -211,6 +245,22 @@
 		:global(.button-root) {
 			height: 100%;
 			min-height: 0;
+			/* Native iOS tap feel: immediate visual feedback on press */
+			transition: transform 0.05s ease-out, background-color 0.05s ease-out;
+			&:active {
+				transform: scale(0.96);
+				background-color: var(--muted, #f1f5f9);
+			}
+			@media (prefers-color-scheme: dark) {
+				&:active {
+					background-color: var(--muted, hsl(240 5.9% 18%));
+				}
+			}
+			/* Reduce motion accessibility */
+			@media (prefers-reduced-motion: reduce) {
+				transition: none;
+				&:active { transform: none; }
+			}
 		}
 		:global(.grid-cols-2) {
 			height: 100%;
@@ -218,6 +268,20 @@
 		:global(.grid-cols-2 > .button-root) {
 			height: 100%;
 			min-height: 0;
+			transition: transform 0.05s ease-out, background-color 0.05s ease-out;
+			&:active {
+				transform: scale(0.96);
+				background-color: var(--muted, #f1f5f9);
+			}
+			@media (prefers-color-scheme: dark) {
+				&:active {
+					background-color: var(--muted, hsl(240 5.9% 18%));
+				}
+			}
+			@media (prefers-reduced-motion: reduce) {
+				transition: none;
+				&:active { transform: none; }
+			}
 		}
 	}
 </style>
