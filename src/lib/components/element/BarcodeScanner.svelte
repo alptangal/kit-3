@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { Button } from '$components/element';
-	import { Modal } from '$components/element';
 	import { AlertDialog } from '$components/element';
 	import { toast } from '$components/element';
 	import { onMount, onDestroy, tick } from 'svelte';
@@ -8,7 +7,9 @@
 	import type { BarcodeDetectorResult } from '$modules/barcode';
 	import { client } from '$store/basic.svelte';
 	import { styleSynced } from '$modules';
-	import type { BasicProps } from '$components/interface';
+	import type { Color, Size } from '$components/interface';
+	import type { SvelteHTMLElements } from 'svelte/elements';
+	import type { ButtonVariants } from '$components/element/button/_interface';
 
 	// Props
 	let {
@@ -28,6 +29,12 @@
 		facingMode?: 'environment' | 'user';
 		formats?: string[];
 		disabled?: boolean;
+		class?: string | (string | undefined)[];
+		as?: keyof SvelteHTMLElements;
+		variant?: ButtonVariants;
+		size?: Size;
+		color?: Color;
+		overwriteDefaultStyles?: boolean;
 		[key: string]: unknown;
 	} = $props();
 
@@ -212,6 +219,12 @@
 				video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
 				audio: false
 			});
+			const [cameraTrack] = scanStream.getVideoTracks();
+			torchAvailable = !!(
+				cameraTrack
+				&& 'getCapabilities' in cameraTrack
+				&& (cameraTrack.getCapabilities() as MediaTrackCapabilities & { torch?: boolean }).torch
+			);
 			requestAnimationFrame(() => {
 				if (!videoEl) return;
 				videoEl.srcObject = scanStream ?? null;
@@ -236,6 +249,7 @@
 			scanStream = undefined;
 		}
 		if (videoEl) videoEl.srcObject = null;
+		torchAvailable = false;
 		scanOpen = false;
 		scanFrozen = false;
 		scanPaused = false;
@@ -244,6 +258,13 @@
 		scanMode = 'camera';
 		importBusy = false;
 	}
+
+	// Mode modal: AlertDialog tự đóng (Escape/nút hệ thống) chỉ đổi bind:open
+	// -> scanOpen=false mà KHÔNG qua closeScan. Effect này dọn stream/timer
+	// để không rò camera. closeScan idempotent nên gọi lần 2 vô hại.
+	$effect(() => {
+		if (!scanOpen && (scanStream || scanTimer)) closeScan();
+	});
 
 	function toggleScanPause() {
 		if (!scanOpen || scanFrozen) return;
@@ -270,12 +291,12 @@
 		if (!file) return;
 		if (disabled) return;
 		if (!file.type.startsWith('image/')) {
-			toast({ title: 'Tệp không phải ảnh — chọn ảnh chứa mã vạch/QR', color: 'warning' });
+			toast.warning('Tệp không phải ảnh — chọn ảnh chứa mã vạch/QR');
 			return;
 		}
 		const detector = await ensureBarcodeDetector();
 		if (!detector) {
-			toast({ title: 'BarcodeDetector không khả dụng', color: 'warning' });
+			toast.warning('BarcodeDetector không khả dụng');
 			return;
 		}
 		const url = URL.createObjectURL(file);
@@ -317,7 +338,7 @@
 				playBeep('multiple');
 				vibratePattern('multiple');
 			} else {
-				toast({ title: 'Không tìm thấy mã vạch/QR trong ảnh', color: 'warning' });
+				toast.warning('Không tìm thấy mã vạch/QR trong ảnh');
 			}
 		} finally {
 			URL.revokeObjectURL(url);
@@ -342,18 +363,21 @@
 	// --- Derived ---
 	const browser = typeof window !== 'undefined';
 	const beepOnDerived = browser && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-	const torchSupported = browser && 'torch' in (navigator.mediaDevices?.getUserMedia?.({ video: {} }) || {});
+	// Nút 🔦: đo từ capabilities của track THẬT sau khi camera mở (check cũ
+	// 'torch' in getUserMedia({...}) luôn false vì getUserMedia trả Promise).
+	let torchAvailable = $state(false);
 
 	// --- Toggle torch ---
 	async function toggleTorch() {
 		if (!videoEl?.srcObject) return;
-		const track = videoEl.srcObject.getVideoTracks()[0];
+		const track = (videoEl.srcObject as MediaStream).getVideoTracks()[0];
 		if (!track || !('getCapabilities' in track)) return;
-		const caps = track.getCapabilities();
+		const caps = track.getCapabilities() as MediaTrackCapabilities & { torch?: boolean };
 		if (!caps.torch) return;
-		const settings = track.getSettings();
+		const settings = track.getSettings() as MediaTrackSettings & { torch?: boolean };
 		try {
-			await track.applyConstraints({ advanced: [{ torch: !settings.torch }] });
+			const constraint: MediaTrackConstraintSet & { torch?: boolean } = { torch: !settings.torch };
+			await track.applyConstraints({ advanced: [constraint] });
 		} catch {
 			// torch not available
 		}
@@ -394,11 +418,14 @@
 	<div
 		class="barcode-scanner-overlay"
 		bind:this={overlayEl}
-		style:z-index={mode === 'fullscreen' ? '10600' : '10550'}
+		// 10490: phủ modal/alert-dialog; dưới keyboard 10500 (không đồng thời)
+		// và toast 10501 — "phủ hết trừ toast".
+		style:z-index="10490"
 		role="dialog"
 		aria-modal="true"
 		aria-label="Quét mã vạch / QR"
 	>
+		<button type="button" class="scanner-close" aria-label="Đóng máy quét" onclick={closeScan}>✕</button>
 		{#if scanError}
 			<div class="scanner-error" role="alert">{scanError}</div>
 		{/if}
@@ -443,7 +470,7 @@
 				<Button variant="ghost" size="sm" onclick={toggleScanPause}>
 					{scanPaused ? 'Tiếp tục' : 'Tạm dừng'}
 				</Button>
-				{#if torchSupported}
+				{#if torchAvailable}
 					<Button variant="ghost" size="sm" onclick={toggleTorch} aria-label="Bật/tắt đèn flash">
 						🔦
 					</Button>
@@ -452,7 +479,7 @@
 			<Button variant="outline" size="sm" onclick={openImportPicker} disabled={scanFrozen}>
 				Chọn ảnh
 			</Button>
-			<Button variant="destructive" size="sm" onclick={closeScan}>
+			<Button variant="outline" size="sm" color="error" onclick={closeScan}>
 				Đóng
 			</Button>
 		</div>
@@ -470,7 +497,7 @@
 {/if}
 
 {#if mode === 'modal' && scanOpen}
-	<AlertDialog bind:open={scanOpen} onClose={closeScan}>
+	<AlertDialog bind:open={scanOpen}>
 		<AlertDialog.Header>
 			<AlertDialog.Title>Quét mã vạch / QR</AlertDialog.Title>
 			<AlertDialog.Description>Đặt mã vào khung camera hoặc chọn ảnh từ thư viện</AlertDialog.Description>
@@ -548,7 +575,42 @@
 		&.fullscreen {
 			position: fixed;
 			inset: 0;
-			z-index: 10600;
+			z-index: 10490;
+		}
+	}
+
+	/* Nút ✕ đóng góc trên phải — luôn nổi trên video/canvas/regions;
+	   nền đen mờ + viền trắng cho dễ thấy trên camera; hover đổi đỏ (chuẩn error). */
+	.scanner-close {
+		position: absolute;
+		top: max(1rem, env(safe-area-inset-top, 1rem));
+		right: 1rem;
+		z-index: 11;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		padding: 0;
+		border: 1px solid rgba(255, 255, 255, 0.35);
+		border-radius: 9999px;
+		background: rgba(0, 0, 0, 0.55);
+		color: #fff;
+		font-size: 1rem;
+		line-height: 1;
+		cursor: pointer;
+
+		&:hover {
+			background: color-mix(in srgb, var(--danger, #ef4444) 75%, transparent);
+			border-color: var(--danger, #ef4444);
+		}
+	}
+
+	@media (pointer: coarse) {
+		.scanner-close::after {
+			content: '';
+			position: absolute;
+			inset: -0.5rem;
 		}
 	}
 

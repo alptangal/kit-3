@@ -14,7 +14,7 @@ function fixture(validateBarcodes?: () => Promise<Array<{ code: string; message:
 		lowStockThreshold: '', imageUrl: '', status: 'active'
 	});
 	const screen = render(VariantDetailPanel, {
-		value, lang: 'vi', isMobile: false, errors: {}, productOptions: [], profitPercent: null,
+		value, productKeyword: '', lang: 'vi', isMobile: false, errors: {}, productOptions: [], profitPercent: null,
 		statusOptions: [], unitOptions: [{ value: 'unit-piece', label: 'Piece', unitId: 'unit-piece' }, { value: 'unit-box', label: 'Box', unitId: 'unit-box' }],
 		loadProductOptions: async () => [], onProductCreate: vi.fn(), onProductDetail: vi.fn(), validateBarcodes
 	});

@@ -38,7 +38,7 @@
 </script>
 
 <script lang="ts">
-	import { Button } from '$components/element';
+	import { Badge, Button } from '$components/element';
 	import { Checkbox, Label } from '$components/form';
 	import Input from '$components/form/input/Main.svelte';
 	import Select from '$components/form/select/Main.svelte';
@@ -160,6 +160,12 @@
 		value.units = [...value.units, createVariantUnit()];
 	}
 
+	// Extended units (bỏ base index 0) phải hợp lệ trước khi cho thêm unit mới:
+	// có tên/unitId, factor nguyên ≥ 2.
+	const extendedInvalid = $derived(
+		value.units.slice(1).some((u) => (!u.name?.trim() && !u.unitId) || !Number.isInteger(Number(u.factor)) || Number(u.factor) < 2)
+	);
+
 	function removeUnit(key: string) {
 		value.units = value.units.filter((unit) => unit.key !== key);
 		clearUnitIssue(key);
@@ -279,7 +285,7 @@
 	</div>
 
 	<div class="units-block">
-		<div class="units-head"><span class="modal-field-label">{text.units}</span><Button variant="outline" size="sm" onClick={addUnit} data-test="variant-add-unit">{text.addUnit}</Button></div>
+		<div class="units-head"><span class="modal-field-label">{text.units}</span></div>
 		{#if value.units.length > 0}
 			<div class="units-rows">
 				{#each value.units as unit, index (unit.key)}
@@ -296,19 +302,19 @@
 								<Input class="units-price" type="number" bind:value={unit.price} placeholder={text.unitPrice} />
 							</div>
 						{:else}
-							<!-- Extended unit: 1 row with label = factor [base unit] + barcode input inline -->
-							<div class="unit-row-extended">
-								<div class="unit-main-row">
-									<Checkbox bind:checked={unit._selected} class="unit-checkbox" aria-label={`Chọn đơn vị ${unit.name}`} />
-									<div class="unit-equation">
-										<span class="unit-name-label">{unit.name}</span>
-										<span class="unit-equals">=</span>
-										<Input class="unit-factor-input" type="number" bind:value={unit.factor} minNumber={2} placeholder={text.factor} />
-										<span class="unit-base-name">{value.units[0]?.name || ''}</span>
-									</div>
-									<Input class="unit-price-input" type="number" bind:value={unit.price} placeholder={text.unitPrice} />
-									<Button variant="ghost" color="error" size="sm" onClick={() => removeUnit(unit.key)} aria-label={text.removeUnit}>✕</Button>
+							<!-- Extended unit: field-row pattern — Badge STT trái, nút xoá phải, equation + barcode bên trong -->
+							<div class="unit-field-row" data-unit-key={unit.key}>
+								<Badge class="field-row-stt" label={String(index + 1)} size="xs" variant="solid" color="primary" data-test={`variant-unit-stt-${index}`} />
+								<div class="unit-equation">
+									<Select
+										class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
+										placeholder={text.unitName} searchable clearable={false} onValueChange={(selected) => chooseUnit(unit.key, selected)}
+									/>
+									<span class="unit-equals">=</span>
+									<Input class="unit-factor-input" type="number" bind:value={unit.factor} minNumber={2} placeholder={text.factor} />
+									<span class="unit-base-name">{value.units[0]?.name || ''}</span>
 								</div>
+								<button type="button" class="field-row-remove" aria-label={text.removeUnit} onclick={() => removeUnit(unit.key)}>✕</button>
 								<div class="unit-barcode-row">
 									<Label class="unit-barcode-label">{text.unitBarcodes}</Label>
 									<Input
@@ -330,6 +336,8 @@
 						{#each unitErrors(unit.key) as issue, issueIndex (`${issue.message}-${'barcode' in issue ? issue.barcode : 'code' in issue ? issue.code : ''}-${issueIndex}`)}<span class="field-error" role="alert">{'barcode' in issue && issue.barcode ? `${issue.barcode}: ` : 'code' in issue && issue.code ? `${issue.code}: ` : ''}{issueText(issue)}</span>{/each}
 					</div>
 				{/each}
+				<!-- Add-unit ở DƯỚI CÙNG; chỉ enable khi các extended unit hiện có hợp lệ -->
+				<Button class="unit-add-button" variant="outline" size="sm" onClick={addUnit} disabled={extendedInvalid} data-test="variant-add-unit">{text.addUnit}</Button>
 				<p class="units-note">{text.unitsDescription}</p>
 			</div>
 		{/if}
@@ -374,20 +382,72 @@
 		min-width: 0;
 	}
 
-	.unit-row-extended {
+	/* Extended unit = field-row (pattern SupplierDetailPanel): Badge STT + nút xoá nổi trên viền */
+	.unit-field-row {
+		position: relative;
 		display: flex;
 		flex-direction: column;
-		gap: 0.35rem;
+		gap: 0.5rem;
+		border: 1px solid var(--default-300);
+		border-radius: 0.75rem;
+		padding: 1rem 0.75rem 0.625rem;
+		background: var(--surface-2, transparent);
 	}
 
-	.unit-main-row {
-		display: flex;
+	.unit-field-row :global(.field-row-stt) {
+		position: absolute;
+		top: 0;
+		left: 0.6rem;
+		transform: translate(-50%, -50%);
+		min-height: 1.15rem;
+		padding-inline: 0.35rem;
+		font-size: 0.65rem;
+		border-radius: 9999px;
+		box-shadow: 0 0 0 2px var(--background);
+	}
+
+	.unit-add-button {
+		align-self: flex-start;
+	}
+
+	.field-row-remove {
+		position: absolute;
+		top: 0;
+		right: 0.6rem;
+		transform: translate(50%, -50%);
+		display: inline-flex;
 		align-items: center;
-		gap: 0.4rem;
+		justify-content: center;
+		width: 1.15rem;
+		height: 1.15rem;
+		padding: 0;
+		border: 1px solid var(--border);
+		border-radius: 9999px;
+		background: var(--background);
+		color: var(--muted-foreground, #6b7280);
+		font-size: 0.7rem;
+		line-height: 1;
+		cursor: pointer;
 	}
 
-	.unit-checkbox {
-		flex-shrink: 0;
+	.field-row-remove:hover {
+		background: color-mix(in srgb, var(--error, #ef4444) 10%, transparent);
+		color: var(--error, #ef4444);
+		border-color: var(--error, #ef4444);
+	}
+
+	@media (pointer: coarse) {
+		.field-row-remove {
+			width: 1.75rem;
+			height: 1.75rem;
+			font-size: 0.8rem;
+		}
+
+		.field-row-remove::after {
+			content: '';
+			position: absolute;
+			inset: -0.5rem;
+		}
 	}
 
 	.unit-equation {
@@ -396,14 +456,6 @@
 		gap: 0.35rem;
 		flex: 1;
 		min-width: 0;
-	}
-
-	.unit-name-label {
-		font-weight: 500;
-		color: var(--foreground);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 
 	.unit-equals {
@@ -421,15 +473,10 @@
 		white-space: nowrap;
 	}
 
-	.unit-price-input {
-		flex: 0 0 7rem !important;
-	}
-
 	.unit-barcode-row {
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;
-		padding-left: calc(1.5rem + 0.4rem); /* align with equation start */
 	}
 
 	.unit-barcode-label {
@@ -440,31 +487,23 @@
 		flex-shrink: 0;
 	}
 
-	@media (max-width: 640px) {
-		.unit-main-row {
-			display: grid;
-			grid-template-columns: auto 1fr auto;
-			gap: 0.35rem;
-			align-items: center;
-		}
+	.unit-barcode-row :global(.input-root) {
+		flex: 1;
+		min-width: 0;
+	}
 
+	@media (max-width: 640px) {
 		.unit-equation {
-			grid-column: 1 / -1;
+			flex-wrap: wrap;
 			justify-content: start;
 		}
 
 		.unit-factor-input {
-			flex: 1 !important;
-			min-width: 0;
-		}
-
-		.unit-price-input {
-			flex: 1 !important;
+			flex: 1 1 4rem !important;
 			min-width: 0;
 		}
 
 		.unit-barcode-row {
-			padding-left: 0;
 			flex-direction: column;
 			align-items: stretch;
 			gap: 0.25rem;
