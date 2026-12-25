@@ -1802,7 +1802,14 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 			ref:
 				(configs.input.currency.ref as HTMLInputElement | undefined) ??
 				(configs.input.number.ref as HTMLInputElement),
-			maxLength: configs.maxLength
+			maxLength: configs.maxLength,
+			// Fix #2: keyboard ẩn theo đường riêng (click background keyboard —
+			// handleKeyboardBackgroundClick set target=null) → Input vẫn phải dọn
+			// cleaner + cursor + focus. Guard !visualNumberKbCleaner vì hideVisualNumberKb
+			// là điểm gọi duy nhất idempotent.
+			onHide: () => {
+				if (visualNumberKbCleaner) hideVisualNumberKb();
+			}
 		};
 		visualKbInputRef = target.ref;
 		configs.status.focus = true; // Fix #3: focus status phải true → hide-handler gate hoạt động
@@ -1817,6 +1824,10 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 		visualNumberKbCleaner = undefined;
 		visualKbInputRef = undefined;
 		visualCursorVisible = false;
+		// Fix #2: isShow nằm trên profile.visualKeyboard (useVisualKeyboard) —
+		// trước đây chỉ dọn cleaner, isShow kẹt true → consumer đọc layout
+		// (touchActionDisabled…) tưởng keyboard còn mở.
+		profile.visualKeyboard.isShow = false;
 		// Blur visual input (nếu còn giữ focus) — chặn kb hệ thống nhảy lên khi
 		// kb visual vừa đóng.
 		client.browser?.visualInput?.blur();
@@ -1859,6 +1870,25 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 		};
 		window.addEventListener('focusout', onFocusout, { capture: true });
 		return () => window.removeEventListener('focusout', onFocusout, { capture: true });
+	});
+	// Fix #2: pointerdown capture trên document — bấm ra ngoài cả input lẫn
+	// keyboard (button hành động của Input vẫn nằm trong input root nên không
+	// bị) → hide. Capture để chạy TRƯỚC handler khác; keyboard phím đã
+	// preventDefault pointerdown nên tap phím không tới đây (pointerdown vẫn
+	// dispatch tới document như thường — so contains quyết định, không phụ
+	// thuộc focus).
+	$effect(() => {
+		if (typeof window === 'undefined') return;
+		const onDocPointerDown = (e: PointerEvent) => {
+			if (!visualNumberKbCleaner || !visualKbInputRef) return;
+			const kbRef = client.browser?.visualKeyboard?.ref;
+			const to = e.target as Node | null;
+			const inKb = to instanceof Node && kbRef?.contains(to);
+			const inInput = to instanceof Node && visualKbInputRef.contains(to);
+			if (!inInput && !inKb) hideVisualNumberKb();
+		};
+		document.addEventListener('pointerdown', onDocPointerDown, { capture: true });
+		return () => document.removeEventListener('pointerdown', onDocPointerDown, { capture: true });
 	});
 	function calculatorString(input: string): number | undefined {
 		let calculated: number;
@@ -3075,6 +3105,19 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 	// Kích thước ảnh gốc (naturalWidth/Height) — boxStyle map % theo ảnh này
 	let importImgW = 1;
 	let importImgH = 1;
+	// Fix #1: portal overlay ra document.body — overlay inline nằm trong markup
+	// Input, còn Input nằm trong modal → stacking context của modal nhốt
+	// position:fixed (fullscreen fallback) lại trong z-index của modal, không
+	// phủ toàn màn. $effect đọc scanOpen + overlayEl: khi overlay mount → move
+	// node sang body (trước rAF fullscreen — effect chạy sau DOM update, trước
+	// paint). Video CHƯA có stream lúc move (srcObject gán ở rAF sau getUserMedia)
+	// → không gián đoạn playback. Khi {#if scanOpen} unmount, Svelte .remove()
+	// node từ bất kỳ parent nào — không leak.
+	$effect(() => {
+		if (scanOpen && overlayEl && overlayEl.parentElement !== document.body) {
+			document.body.appendChild(overlayEl);
+		}
+	});
 
 	async function enterOverlayFullscreen() {
 		if (!browser || !overlayEl) return;

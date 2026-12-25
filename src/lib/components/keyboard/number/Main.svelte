@@ -87,6 +87,9 @@
 		const target = e.target as HTMLElement;
 		// Only hide if clicking directly on the keyboard root (background), not on buttons
 		if (target === configs.ref) {
+			// Fix #2: báo về Input TRƯỚC khi xả target — Input dọn
+			// visualNumberKbCleaner (refCount host) + cursor + focus.
+			numberKeyboardState.target?.onHide?.();
 			numberKeyboardState.target = null;
 			numberKeyboardState.syncVersion++;
 		}
@@ -166,6 +169,10 @@
 					// touchstart fallback for older iOS Safari that doesn't fire pointerdown reliably
 					touchstart: {
 						handler(e) {
+							// Fix #3: browser có PointerEvent → pointerdown đã xử lý;
+							// không guard thì touchstart + mousedown bắn NỮA sau pointerdown
+							// → 1 lần tap tính 2-3 ký tự (double tap).
+							if (window.PointerEvent) return;
 							(e as TouchEvent).preventDefault();
 							numberKeyboardState.target?.ref?.dispatchEvent(
 								new CustomEvent<string>('keydown', { detail })
@@ -176,6 +183,10 @@
 					// mousedown kept for desktop compatibility (non-pointer devices)
 					mousedown: {
 						handler(e) {
+							// Fix #3: cùng lý do touchstart — pointerdown lo mọi pointer
+							// (chuột/touch/pen); mousedown chỉ còn vai trò khi browser
+							// KHÔNG hỗ trợ PointerEvent.
+							if (window.PointerEvent) return;
 							(e as MouseEvent).preventDefault();
 							numberKeyboardState.target?.ref?.dispatchEvent(
 								new CustomEvent<string>('keydown', { detail })

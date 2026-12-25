@@ -1241,11 +1241,14 @@
 	.input-barcode-overlay {
 		position: fixed;
 		inset: 0;
-		// 10490: phủ modal (10001) / alert-dialog (10002); DƯỚI keyboard 10500
-		// (không bao giờ đồng thời) và toast 10501 — "phủ hết trừ toast".
-		// iOS Safari không có requestFullscreen cho div → fallback fixed luôn
-		// dùng z-index này (trước đây z-index 90 bị modal đè).
-		z-index: 10490;
+		// Fix #1: 10495 + portal ra document.body (Main.svelte $effect) — trước
+		// đây overlay inline trong markup Input bị nhốt trong stacking context
+		// của modal cha (fixed vẫn chịu transform/filter trên tổ tiên), không
+		// phủ toàn màn. Ở body: trên modal (10001)/alert (10002), DƯỚI keyboard
+		// 10500 và toast 10501 — "phủ hết trừ toast".
+		// iOS Safari không có requestFullscreen cho div → fallback fixed vẫn dùng
+		// z-index này.
+		z-index: 10495;
 		display: flex;
 		align-items: center;
 		justify-content: center;

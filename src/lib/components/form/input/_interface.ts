@@ -41,6 +41,9 @@ export interface NumberInputTarget {
 	value: string | undefined;
 	ref?: HTMLInputElement;
 	maxLength?: number;
+	/** Fix #2: keyboard host tự ẩn (click background keyboard) → Input cần
+	 * dọn visualNumberKbCleaner/focus — callback do Input đăng ký khi show. */
+	onHide?: () => void;
 }
 
 export interface InputProps extends BasicProps {
