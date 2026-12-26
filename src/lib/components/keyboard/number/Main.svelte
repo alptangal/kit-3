@@ -121,6 +121,13 @@
 							window.removeEventListener('resize', scheduleSync);
 							window.removeEventListener('orientationchange', scheduleSync);
 							restoreScrollRoom();
+							// Fix #2b: xóa ref khi keyboard unmount — trước đây node chết
+							// nằm lại trong visualKeyboard.ref; lần show sau nếu load event
+							// chưa kịp gán lại (rAF race), mọi handler hide so contains()
+							// với node chết → tap phím bị coi là bấm ngoài → kb ẩn ngay
+							// / không nhận phím ("treo" sau vài lần focus-blur).
+							if (client.browser?.visualKeyboard?.ref === configs.ref)
+								client.browser.visualKeyboard.ref = undefined;
 						};
 					},
 					mousedown(e) {
@@ -206,17 +213,18 @@
 	});
 </script>
 
-<svelte:element
-	this={props.as ?? 'div'}
-	bind:this={configs.ref}
-	class={configs.style}
-	style:width={configs.width ? `${configs.width}px` : undefined}
-	style:height={configs.height ? `${configs.height}px` : undefined}
-	{@attach handleEvents(configs.event)}
-	onclick={handleKeyboardBackgroundClick}
-	onpointerdown={handleKeyboardBackgroundClick}
-	ontouchstart={handleKeyboardBackgroundClick}
->
+{#if numberKeyboardState.target}
+	<svelte:element
+		this={props.as ?? 'div'}
+		bind:this={configs.ref}
+		class={configs.style}
+		style:width={configs.width ? `${configs.width}px` : undefined}
+		style:height={configs.height ? `${configs.height}px` : undefined}
+		{@attach handleEvents(configs.event)}
+		onclick={handleKeyboardBackgroundClick}
+		onpointerdown={handleKeyboardBackgroundClick}
+		ontouchstart={handleKeyboardBackgroundClick}
+	>
 	<Button {...KEY_PROPS} events={keyEvents('ac')}>AC</Button>
 	<div class="grid grid-cols-2">
 		<Button {...KEY_PROPS} events={keyEvents('(')}>(</Button>
@@ -227,7 +235,8 @@
 	{#each NUMBER_KEYS as key (key.detail)}
 		<Button {...KEY_PROPS} events={keyEvents(key.detail)}>{key.label}</Button>
 	{/each}
-</svelte:element>
+	</svelte:element>
+{/if}
 
 <style lang="scss">
 	.keyboard-number-root {
