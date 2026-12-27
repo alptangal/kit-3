@@ -1397,8 +1397,9 @@
 	gap: var(--gap-sm, 0.5rem);
 }
 .input-barcode-overlay-btn {
+	// KHÔNG đè color — Button color="error" (ghost) tự đặt --color red;
+	// nền đen mờ giữ tương phản trên video.
 	background: rgba(0, 0, 0, 0.5) !important;
-	color: white !important;
 	border-radius: 9999px;
 	&:hover {
 		background: rgba(0, 0, 0, 0.7) !important;

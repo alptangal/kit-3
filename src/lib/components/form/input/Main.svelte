@@ -3205,15 +3205,23 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 		importBusy = false;
 	}
 
-	// Yêu cầu (5): pause/resume — pause dừng detect loop, GIỮ stream + video;
-	// resume chạy lại interval. Freeze state không đụng (pause ≠ freeze).
+	// Yêu cầu (5): pause/resume — pause dừng detect loop + PAUSE video element
+	// (ngừng render frame camera lên màn → tiết kiệm pin/CPU, overlay tĩnh);
+	// resume play() lại + chạy interval. Freeze state không đụng (pause ≠ freeze).
+	// track.enabled giữ true — chỉ ngừng VẼ, stream vẫn sống (resume tức thì).
 	function toggleScanPause() {
 		if (!scanOpen || scanFrozen) return;
 		scanPaused = !scanPaused;
 		if (scanPaused) {
 			stopDetectLoop();
+			try {
+				videoEl?.pause(); // ngừng render stream lên màn
+			} catch {
+				/* video chưa ready — resume sẽ play() lại */
+			}
 		} else {
 			lastDetectedRaw = undefined; // cho phép re-detect cùng mã sau resume
+			if (videoEl && scanStream) void videoEl.play();
 			startDetectLoop();
 		}
 	}
@@ -4121,16 +4129,18 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 						</button>
 					{/each}
 				{/if}
-				<!-- Nút pause/resume (Yêu cầu 5) + close — Button component, góc trên
-				     phải cạnh nhau. Pause dừng detect loop GIỮ stream + video; resume
-				     chạy lại interval. Mode 'import' KHÔNG pause (ảnh tĩnh 1 lần). -->
+				<!-- pause/resume + close — Button component, góc trên
+				     phải cạnh nhau. Pause dừng detect loop + videoEl.pause() (ngứng
+				     render stream, stream vẫn sống); resume play() + chạy lại interval.
+				     color="error" đồng bộ nguyên tắc nút hủy/tầm dừng. Mode 'import'
+				     KHÔNG pause (ảnh tĩnh 1 lần). -->
 				<div class="input-barcode-overlay-actions">
 					<!-- Wrapper span data-test hook DOM (Button không spread props) -->
 					{#if scanMode !== 'import'}
 						<span data-test="input-barcode-overlay-pause" class="input-barcode-action-hook">
 							<Button
 								variant="ghost"
-								color="default"
+								color="error"
 								size="sm"
 								aspect-square
 								rounded="full"
@@ -4149,7 +4159,7 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 					<span data-test="input-barcode-overlay-close" class="input-barcode-action-hook">
 						<Button
 							variant="ghost"
-							color="default"
+							color="error"
 							size="sm"
 							aspect-square
 							rounded="full"
