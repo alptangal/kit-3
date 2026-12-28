@@ -6591,6 +6591,7 @@
 					}}
 					onProductDetail={() => { if (poVariantForm.productId) void openPOProductDetail(); }}
 					validateBarcodes={validatePOVariantBarcodes}
+					disabled={variantDetailBusy}
 				>
 					{#snippet image()}
 						<ImageUpload bind:value={poVariantForm.imageUrl} label={pageContents.poModal.vfImage[lang]} />

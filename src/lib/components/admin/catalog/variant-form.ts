@@ -156,6 +156,9 @@ export function normalizeVariantFormData(source: Partial<VariantFormData> & { ba
 	if (source.unitName && !rawUnits.some((unit) => unit.unitId === source.unitId || unit.name === source.unitName)) {
 		rawUnits.unshift({ key: '', unitId: source.unitId ?? '', selection: source.unitId ?? `legacy:${source.unitName}`, name: source.unitName, factor: '1', price: '', barcodes: [] });
 	}
+	// Base unit luôn tồn tại: form mới/draft hỏng không có units → seed 1 dòng gốc
+	// (factor 1) để khối Đơn vị quy đổi hiển thị và submit không bị server chối unitInvalid.
+	if (rawUnits.length === 0) rawUnits.push({ key: '', unitId: '', selection: '', name: '', factor: '1', price: '', barcodes: [] });
 	return {
 		productId: typeof source.productId === 'string' ? source.productId : '',
 		sku: typeof source.sku === 'string' ? source.sku : '',

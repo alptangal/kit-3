@@ -1294,6 +1294,14 @@
 		if (formData.price !== '' && (Number.isNaN(price) || price < 0)) {
 			formErrors.price = 'Price must be a number >= 0';
 		}
+		const costPrice = Number(formData.costPrice);
+		if (formData.costPrice !== '' && (Number.isNaN(costPrice) || costPrice < 0)) {
+			formErrors.costPrice = 'Cost price must be a number >= 0';
+		}
+		const weight = Number(formData.weight);
+		if (formData.weight !== '' && (Number.isNaN(weight) || weight < 0)) {
+			formErrors.weight = 'Weight must be a number >= 0';
+		}
 		return Object.keys(formErrors).length === 0;
 	}
 
@@ -1919,6 +1927,7 @@
 					bind:errors={formErrors}
 					{isMobile}
 					{lang}
+					disabled={formSubmitting}
 					productOptions={formProductOptions}
 					bind:productKeyword={formProductKeyword}
 					{profitPercent}

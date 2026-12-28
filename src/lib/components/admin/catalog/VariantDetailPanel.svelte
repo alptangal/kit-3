@@ -33,12 +33,14 @@
 		onProductCreate: (value: string) => void;
 		onProductDetail: () => void;
 		validateBarcodes?: (result: VariantSubmitResult) => Promise<BarcodeConflict[] | void> | BarcodeConflict[] | void;
+		/** Khoá toàn bộ input khi page đang submit (đồng bộ chuẩn ProductDetailPanel). */
+		disabled?: boolean;
 		image?: Snippet;
 	}
 </script>
 
 <script lang="ts">
-	import { Badge, Button } from '$components/element';
+	import { Badge, Button, Icon } from '$components/element';
 	import { Checkbox, Label } from '$components/form';
 	import Input from '$components/form/input/Main.svelte';
 	import Select from '$components/form/select/Main.svelte';
@@ -68,6 +70,7 @@
 		onProductCreate,
 		onProductDetail,
 		validateBarcodes,
+		disabled = false,
 		image
 	}: VariantDetailPanelProps = $props();
 
@@ -84,6 +87,7 @@
 					attributeValue: 'Giá trị (vd: M)', inventory: 'Nâng cao', trackLot: 'Theo dõi lô', trackExpiry: 'Theo dõi hạn dùng',
 					trackSerial: 'Theo dõi serial/IMEI', lowStock: 'Ngưỡng tồn kho thấp', status: 'Trạng thái', units: 'Đơn vị quy đổi',
 					unitsDescription: 'Dòng đầu là đơn vị gốc (hệ số 1, khoá cố định). Hệ số = số đơn vị gốc trong 1 đơn vị này (vd: Lốc = 6).',
+					baseUnitLabel: 'Đơn vị gốc',
 					addUnit: 'Thêm đơn vị', unitName: 'Tên đơn vị (vd: Lốc)', factor: 'Hệ số', unitPrice: 'Giá bán', unitBarcodes: 'Mã vạch / QR của đơn vị',
 					unitNameRequired: 'Chọn hoặc nhập đơn vị tính', baseFactorMustBeOne: 'Đơn vị gốc phải có hệ số 1',
 					unitFactorMustBeGreaterThanOne: 'Hệ số phải là số nguyên lớn hơn 1', unitDuplicate: 'Đơn vị này đã được chọn ở dòng khác',
@@ -98,6 +102,7 @@
 					attributeValue: 'Value (e.g., M)', inventory: 'Advanced', trackLot: 'Track Lots', trackExpiry: 'Track Expiry',
 					trackSerial: 'Track Serial/IMEI', lowStock: 'Low Stock Threshold', status: 'Status', units: 'Unit conversions',
 					unitsDescription: 'First row is the base unit (factor 1, locked). Factor = base units per this unit (e.g. Pack = 6).',
+					baseUnitLabel: 'Base unit',
 					addUnit: 'Add unit', unitName: 'Unit name (e.g. Pack)', factor: 'Factor', unitPrice: 'Price', unitBarcodes: 'Unit barcodes / QR',
 					unitNameRequired: 'Select or enter a unit', baseFactorMustBeOne: 'The base unit must have factor 1',
 					unitFactorMustBeGreaterThanOne: 'Factor must be an integer greater than 1', unitDuplicate: 'This unit is already selected in another row',
@@ -172,7 +177,13 @@
 	}
 
 	function addAttribute() {
-		const nextIndex = Object.keys(value.attributes).length + 1;
+		// Key mới = max số thứ tự hiện có + 1 (không dùng length+1) để không ghi đè
+		// key cũ khi user xoá attr giữa danh sách rồi thêm lại.
+		const nextIndex =
+			Object.keys(value.attributes).reduce((max, key) => {
+				const match = /^attr(\d+)$/.exec(key);
+				return match ? Math.max(max, Number(match[1])) : max;
+			}, 0) + 1;
 		value.attributes = { ...value.attributes, [`attr${nextIndex}`]: '' };
 	}
 
@@ -206,6 +217,7 @@
 		searchable clearable placeholder={text.productPlaceholder} fullscreen={isMobile} fullscreenCrumbs={productCrumbs}
 		fullscreenCrumbTap={onProductCrumbTap} allowCreate createOptionLabel={text.createProduct}
 		onSearch={(query) => (productKeyword = query)} onOptionCreate={onProductCreate} onTriggerDetail={onProductDetail}
+		{disabled}
 	/>
 	{#if errors.productId}<span class="field-error" role="alert">{errors.productId}</span>{/if}
 </TextField>
@@ -213,26 +225,26 @@
 <div class="grid-2">
 	<TextField name="variant-sku" required>
 		<Label>{text.sku}</Label>
-		<Input bind:value={value.sku} placeholder={text.skuPlaceholder} />
+		<Input bind:value={value.sku} placeholder={text.skuPlaceholder} {disabled} />
 		{#if errors.sku}<span class="field-error" role="alert">{errors.sku}</span>{/if}
 	</TextField>
 	<TextField name="variant-barcode">
 		<Label>{text.barcode}</Label>
-		<Input type="barcode" bind:codes={value.barcodes} validateCode={(code, previous) => barcodeExists(code, undefined, previous)} placeholder={text.barcodePlaceholder} cameraOn importOn updateOn deleteOn selectDeleteOn selectAllOn selectAllButtonOn />
+		<Input type="barcode" bind:codes={value.barcodes} validateCode={(code, previous) => barcodeExists(code, undefined, previous)} placeholder={text.barcodePlaceholder} cameraOn importOn updateOn deleteOn selectDeleteOn selectAllOn selectAllButtonOn {disabled} />
 		{#each barcodeConflicts.filter((issue) => !issue.unitKey) as issue (issue.code)}<span class="field-error" role="alert">{issue.code}: {issueText(issue)}</span>{/each}
 	</TextField>
 </div>
 
 <TextField name="variant-display-name" required>
 	<Label>{text.displayName}</Label>
-	<Input bind:value={value.displayName} placeholder={text.displayNamePlaceholder} />
+	<Input bind:value={value.displayName} placeholder={text.displayNamePlaceholder} {disabled} />
 	{#if errors.displayName}<span class="field-error" role="alert">{errors.displayName}</span>{/if}
 </TextField>
 
 <div class="grid-2">
 	<TextField name="variant-price" required>
 		<Label>{text.price}</Label>
-		<Input type="number" bind:value={value.price} />
+		<Input type="number" bind:value={value.price} {disabled} />
 		{#if errors.price}<span class="field-error" role="alert">{errors.price}</span>{/if}
 		{#if latestPriceHint?.visible}
 			<button type="button" class="price-hint" data-test="variant-price-hint" title={latestPriceHint.title} onclick={onApplyLatestPrice}>{latestPriceHint.label}</button>
@@ -240,13 +252,13 @@
 	</TextField>
 	<TextField name="variant-cost">
 		<Label>{text.costPrice}</Label>
-		<Input type="number" bind:value={value.costPrice} />
+		<Input type="number" bind:value={value.costPrice} {disabled} />
 		{#if profitPercent !== null}<span class="profit-badge" class:profit-badge--neg={profitPercent < 0} data-test="variant-profit-percent">{text.profit}: {profitPercent > 0 ? '+' : ''}{profitPercent}%</span>{/if}
 	</TextField>
 </div>
 
 <div class="grid-2">
-	<TextField name="variant-weight"><Label>{text.weight}</Label><Input type="number" bind:value={value.weight} /></TextField>
+	<TextField name="variant-weight"><Label>{text.weight}</Label><Input type="number" bind:value={value.weight} {disabled} /></TextField>
 	<div>{@render image?.()}</div>
 </div>
 
@@ -255,7 +267,7 @@
 	<div class="attr-rows">
 		{#each Object.entries(value.attributes) as [attrName, attrValue] (attrName)}
 			<div class="variant-row">
-				<Input class="attr-input" placeholder={text.attributeName} value={attrName} events={[{ events: { input(event) {
+				<Input class="attr-input" placeholder={text.attributeName} value={attrName} {disabled} events={[{ events: { input(event) {
 					const newName = ((event as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '';
 					if (newName !== attrName) {
 						const next = { ...value.attributes };
@@ -264,24 +276,24 @@
 						value.attributes = next;
 					}
 				} } }]} />
-				<Input class="attr-input" placeholder={text.attributeValue} value={attrValue} events={[{ events: { input(event) {
+				<Input class="attr-input" placeholder={text.attributeValue} value={attrValue} {disabled} events={[{ events: { input(event) {
 					value.attributes = { ...value.attributes, [attrName]: ((event as Event | undefined)?.target as HTMLInputElement | null)?.value ?? '' };
 				} } }]} />
-				<Button variant="ghost" size="sm" color="error" onClick={() => { const next = { ...value.attributes }; delete next[attrName]; value.attributes = next; }} aria-label={text.removeAttribute}>✕</Button>
+				<Button variant="ghost" size="sm" color="error" onClick={() => { const next = { ...value.attributes }; delete next[attrName]; value.attributes = next; }} aria-label={text.removeAttribute}><Icon icon="lucide:x" /></Button>
 			</div>
 		{/each}
-		<Button variant="outline" size="sm" onClick={addAttribute}>{text.addAttribute}</Button>
+		<Button variant="outline" size="sm" onClick={addAttribute} disabled={disabled}>{text.addAttribute}</Button>
 	</div>
 </fieldset>
 
 <fieldset class="attr-fieldset">
 	<legend class="modal-field-label">{text.inventory}</legend>
 	<div class="grid-2">
-		<div class="advanced-check"><Checkbox bind:checked={value.trackLot}>{text.trackLot}</Checkbox></div>
-		<div class="advanced-check"><Checkbox bind:checked={value.trackExpiry}>{text.trackExpiry}</Checkbox></div>
-		<div class="advanced-check"><Checkbox bind:checked={value.trackSerial}>{text.trackSerial}</Checkbox></div>
-		<TextField name="variant-low-stock"><Label>{text.lowStock}</Label><Input type="number" bind:value={value.lowStockThreshold} /></TextField>
-		<TextField name="variant-status"><Label>{text.status}</Label><Select bind:value={value.status} options={statusOptions} clearable={false} name="variant-status" /></TextField>
+		<div class="advanced-check"><Checkbox bind:checked={value.trackLot} {disabled}>{text.trackLot}</Checkbox></div>
+		<div class="advanced-check"><Checkbox bind:checked={value.trackExpiry} {disabled}>{text.trackExpiry}</Checkbox></div>
+		<div class="advanced-check"><Checkbox bind:checked={value.trackSerial} {disabled}>{text.trackSerial}</Checkbox></div>
+		<TextField name="variant-low-stock"><Label>{text.lowStock}</Label><Input type="number" bind:value={value.lowStockThreshold} {disabled} /></TextField>
+		<TextField name="variant-status"><Label>{text.status}</Label><Select bind:value={value.status} options={statusOptions} clearable={false} name="variant-status" {disabled} /></TextField>
 	</div>
 
 	<div class="units-block">
@@ -293,13 +305,13 @@
 						{#if index === 0}
 							<!-- Base unit: compact row -->
 							<div class="units-row base-unit-row">
-								<span class="base-unit-label">{text.unitsDescription}</span>
+								<span class="base-unit-label">{text.baseUnitLabel}</span>
 								<Select
 									class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
 									placeholder={text.unitName} searchable clearable={false} disabled onValueChange={(selected) => chooseUnit(unit.key, selected)}
 								/>
 								<Input class="units-factor" type="number" bind:value={unit.factor} disabled minNumber={1} placeholder={text.factor} />
-								<Input class="units-price" type="number" bind:value={unit.price} placeholder={text.unitPrice} />
+								<Input class="units-price" type="number" bind:value={unit.price} placeholder={text.unitPrice} {disabled} />
 							</div>
 						{:else}
 							<!-- Extended unit: field-row pattern — Badge STT trái, nút xoá phải, equation + barcode bên trong -->
@@ -309,12 +321,13 @@
 									<Select
 										class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
 										placeholder={text.unitName} searchable clearable={false} onValueChange={(selected) => chooseUnit(unit.key, selected)}
+										{disabled}
 									/>
 									<span class="unit-equals">=</span>
-									<Input class="unit-factor-input" type="number" bind:value={unit.factor} minNumber={2} placeholder={text.factor} />
+									<Input class="unit-factor-input" type="number" bind:value={unit.factor} minNumber={2} placeholder={text.factor} {disabled} />
 									<span class="unit-base-name">{value.units[0]?.name || ''}</span>
 								</div>
-								<button type="button" class="field-row-remove" aria-label={text.removeUnit} onclick={() => removeUnit(unit.key)}>✕</button>
+								<button type="button" class="field-row-remove" aria-label={text.removeUnit} onclick={() => removeUnit(unit.key)} disabled={disabled}><Icon icon="lucide:x" /></button>
 								<div class="unit-barcode-row">
 									<Label class="unit-barcode-label">{text.unitBarcodes}</Label>
 									<Input
@@ -329,6 +342,7 @@
 										selectDeleteOn
 										selectAllOn
 										selectAllButtonOn
+										{disabled}
 									/>
 								</div>
 							</div>
@@ -337,7 +351,7 @@
 					</div>
 				{/each}
 				<!-- Add-unit ở DƯỚI CÙNG; chỉ enable khi các extended unit hiện có hợp lệ -->
-				<Button class="unit-add-button" variant="outline" size="sm" onClick={addUnit} disabled={extendedInvalid} data-test="variant-add-unit">{text.addUnit}</Button>
+				<Button class="unit-add-button" variant="outline" size="sm" onClick={addUnit} disabled={extendedInvalid || disabled} data-test="variant-add-unit">{text.addUnit}</Button>
 				<p class="units-note">{text.unitsDescription}</p>
 			</div>
 		{/if}
