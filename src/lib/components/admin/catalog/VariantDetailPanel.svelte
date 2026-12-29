@@ -247,7 +247,7 @@
 						<div class="units-row base-unit-row">
 							<Select
 								class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
-								placeholder={text.unitName} searchable clearable={false} disabled onValueChange={(selected) => chooseUnit(unit.key, selected)}
+								placeholder={text.unitName} searchable clearable={false} {disabled} onValueChange={(selected) => chooseUnit(unit.key, selected)}
 							/>
 						</div>
 					{:else}

@@ -235,7 +235,7 @@
 		ontouchstart={handleKeyboardBackgroundClick}
 	>
 	<div class="kb-done-bar">
-		<Button variant="primary" size="sm" onclick={handleDone} aria-label={client.browser?.language === 'vi' ? 'Ẩn bàn phím' : 'Hide keyboard'}>
+		<Button variant="solid" size="sm" onclick={handleDone} aria-label={client.browser?.language === 'vi' ? 'Ẩn bàn phím' : 'Hide keyboard'}>
 			{client.browser?.language === 'vi' ? 'Xong' : 'Done'}
 		</Button>
 	</div>
