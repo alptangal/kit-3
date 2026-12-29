@@ -16,6 +16,7 @@ export interface VariantFormData {
 	barcodes: string[];
 	attributes: Record<string, string>;
 	displayName: string;
+	notes: string;
 	price: string;
 	costPrice: string;
 	weight: string;
@@ -55,6 +56,7 @@ export interface VariantSubmitData {
 	barcodes: string[];
 	unitId?: string;
 	unitName: string;
+	notes?: string;
 	units: VariantUnitPayload[];
 }
 
@@ -165,6 +167,7 @@ export function normalizeVariantFormData(source: Partial<VariantFormData> & { ba
 		barcodes: readVariantBarcodes(source),
 		attributes: source.attributes && typeof source.attributes === 'object' ? { ...source.attributes } : {},
 		displayName: typeof source.displayName === 'string' ? source.displayName : '',
+		notes: typeof source.notes === 'string' ? source.notes : '',
 		price: typeof source.price === 'string' ? source.price : '',
 		costPrice: typeof source.costPrice === 'string' ? source.costPrice : '',
 		weight: typeof source.weight === 'string' ? source.weight : '',
@@ -239,6 +242,7 @@ export function validateAndBuildVariantSubmit(form: VariantFormData): VariantSub
 			barcodes,
 			...(units[0]?.unitId ? { unitId: units[0].unitId } : {}),
 			unitName: units[0]?.name ?? '',
+			notes: form.notes.trim(),
 			units: sortedUnits.map((unit) => ({
 				...(unit.unitId ? { unitId: unit.unitId } : {}),
 				name: unit.name,

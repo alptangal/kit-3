@@ -442,6 +442,9 @@ export const collectionSchemas = {
 			// Tên hiển thị đầy đủ, tự sinh lúc tạo — vd "Áo thun - S - Đỏ", tránh phải join products + format lại mỗi lần hiển thị
 			displayName: { type: 'string', searchable: true, sortable: false, selectable: true },
 
+			// Ghi chú nội bộ về biến thể (tuỳ chọn)
+			notes: { type: 'string', searchable: false, sortable: false, selectable: true },
+
 			price: { type: 'number', searchable: true, sortable: true, selectable: true },
 			costPrice: { type: 'number', searchable: false, sortable: true, selectable: true },
 			weight: { type: 'number', searchable: false, sortable: false, selectable: true }, // phục vụ tính phí ship nếu cần

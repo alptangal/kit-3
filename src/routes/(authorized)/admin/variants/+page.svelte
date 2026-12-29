@@ -50,6 +50,7 @@
 		barcodes?: string[];
 		attributes: Record<string, string>;
 		displayName: string;
+		notes?: string;
 		price: number;
 		costPrice?: number;
 		weight?: number;
@@ -1180,6 +1181,7 @@
 			barcodes: readVariantBarcodes(variant),
 			attributes: variant.attributes ?? {},
 			displayName: variant.displayName,
+			notes: variant.notes ?? '',
 			price: variant.price != null ? String(variant.price) : '',
 			costPrice: variant.costPrice != null ? String(variant.costPrice) : '',
 			weight: variant.weight != null ? String(variant.weight) : '',

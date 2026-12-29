@@ -635,6 +635,7 @@ export class ProductAdminService {
 			unitName?: string | null;
 			attributes: Record<string, string>; // { size: 'S', color: 'red' }
 			displayName: string;
+			notes?: string;
 			price: number;
 			costPrice?: number;
 			weight?: number;
@@ -686,6 +687,7 @@ export class ProductAdminService {
 			unitName: data.unitName?.trim() || null,
 			attributes: data.attributes,
 			displayName: data.displayName.trim(),
+			notes: data.notes?.trim() || null,
 			price: data.price,
 			costPrice: data.costPrice ?? null,
 			weight: data.weight ?? null,
@@ -727,6 +729,7 @@ export class ProductAdminService {
 			unitName?: string | null;
 			attributes?: Record<string, string>;
 			displayName?: string;
+			notes?: string | null;
 			price?: number;
 			costPrice?: number | null;
 			weight?: number | null;
@@ -775,6 +778,7 @@ export class ProductAdminService {
 		}
 		if (data.attributes !== undefined) updatePayload.attributes = data.attributes;
 		if (data.displayName !== undefined) updatePayload.displayName = data.displayName.trim();
+		if (data.notes !== undefined) updatePayload.notes = String(data.notes).trim() || null;
 		if (data.price !== undefined) updatePayload.price = data.price;
 		if (data.costPrice !== undefined) updatePayload.costPrice = data.costPrice;
 		if (data.weight !== undefined) updatePayload.weight = data.weight;

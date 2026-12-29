@@ -28,6 +28,7 @@ export const POST: RequestHandler = async (event) => {
 			unitName?: string | null;
 			attributes?: Record<string, string>;
 			displayName?: string;
+			notes?: string | null;
 			price?: number;
 			costPrice?: number | null;
 			weight?: number | null;

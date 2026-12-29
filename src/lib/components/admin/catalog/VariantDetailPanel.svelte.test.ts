@@ -5,7 +5,7 @@ import VariantDetailPanel from './VariantDetailPanel.svelte';
 
 function fixture(validateBarcodes?: () => Promise<Array<{ code: string; message: string }>>) {
 	const value = $state({
-		productId: 'p1', sku: 'SKU1', barcodes: [], attributes: {}, displayName: 'Variant 1',
+		productId: 'p1', sku: 'SKU1', barcodes: [], attributes: {}, displayName: 'Variant 1', notes: '',
 		price: '', costPrice: '', weight: '', trackLot: false, trackExpiry: false, trackSerial: false,
 		units: [
 			{ key: 'base', unitId: 'unit-piece', selection: 'unit-piece', name: 'Piece', factor: '1', price: '', barcodes: [] },

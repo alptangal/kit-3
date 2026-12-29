@@ -42,6 +42,7 @@
 <script lang="ts">
 	import { Badge, Button, Icon } from '$components/element';
 	import { Checkbox, Label } from '$components/form';
+	import Textarea from '$components/form/textarea/Main.svelte';
 	import Input from '$components/form/input/Main.svelte';
 	import Select from '$components/form/select/Main.svelte';
 	import TextField from '$components/form/textField/Main.svelte';
@@ -82,7 +83,7 @@
 			? {
 					product: 'Sản phẩm', productPlaceholder: 'Tất cả sản phẩm', createProduct: 'Tạo mới',
 					sku: 'Mã SKU', skuPlaceholder: 'Nhập SKU', barcode: 'Mã vạch / QR', barcodePlaceholder: 'Nhập mã rồi Enter',
-					displayName: 'Tên hiển thị', displayNamePlaceholder: 'Nhập tên hiển thị', price: 'Giá bán', costPrice: 'Giá vốn',
+					displayName: 'Tên hiển thị', displayNamePlaceholder: 'Nhập tên hiển thị', notes: 'Ghi chú', notesPlaceholder: 'Ghi chú nội bộ về biến thể (tùy chọn)', price: 'Giá bán', costPrice: 'Giá vốn',
 					weight: 'Trọng lượng (g)', attributes: 'Thuộc tính', addAttribute: 'Thêm thuộc tính', attributeName: 'Tên thuộc tính (vd: Size)',
 					attributeValue: 'Giá trị (vd: M)', inventory: 'Nâng cao', trackLot: 'Theo dõi lô', trackExpiry: 'Theo dõi hạn dùng',
 					trackSerial: 'Theo dõi serial/IMEI', lowStock: 'Ngưỡng tồn kho thấp', status: 'Trạng thái', units: 'Đơn vị quy đổi',
@@ -97,7 +98,7 @@
 			: {
 					product: 'Product', productPlaceholder: 'All Products', createProduct: 'Create new',
 					sku: 'SKU', skuPlaceholder: 'Enter SKU', barcode: 'Barcode / QR', barcodePlaceholder: 'Enter a code and press Enter',
-					displayName: 'Display Name', displayNamePlaceholder: 'Enter display name', price: 'Price', costPrice: 'Cost Price',
+					displayName: 'Display Name', displayNamePlaceholder: 'Enter display name', notes: 'Notes', notesPlaceholder: 'Internal notes about this variant (optional)', price: 'Price', costPrice: 'Cost Price',
 					weight: 'Weight (g)', attributes: 'Attributes', addAttribute: 'Add Attribute', attributeName: 'Attribute (e.g., Size)',
 					attributeValue: 'Value (e.g., M)', inventory: 'Advanced', trackLot: 'Track Lots', trackExpiry: 'Track Expiry',
 					trackSerial: 'Track Serial/IMEI', lowStock: 'Low Stock Threshold', status: 'Status', units: 'Unit conversions',
@@ -241,6 +242,11 @@
 	{#if errors.displayName}<span class="field-error" role="alert">{errors.displayName}</span>{/if}
 </TextField>
 
+<TextField name="variant-notes">
+	<Label>{text.notes}</Label>
+	<Textarea bind:value={value.notes} placeholder={text.notesPlaceholder} rows={2} {disabled} />
+</TextField>
+
 <div class="grid-2">
 	<TextField name="variant-price" required>
 		<Label>{text.price}</Label>
@@ -303,21 +309,19 @@
 				{#each value.units as unit, index (unit.key)}
 					<div class="unit-card" data-test={`variant-unit-${index}`} data-unit-key={unit.key}>
 						{#if index === 0}
-							<!-- Base unit: compact row -->
+							<!-- Base unit: single Select row (Yêu cầu 2) — không còn label/factor/giá (factor cố định 1, giá bán là field riêng của form) -->
 							<div class="units-row base-unit-row">
-								<span class="base-unit-label">{text.baseUnitLabel}</span>
 								<Select
 									class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
 									placeholder={text.unitName} searchable clearable={false} disabled onValueChange={(selected) => chooseUnit(unit.key, selected)}
 								/>
-								<Input class="units-factor" type="number" bind:value={unit.factor} disabled minNumber={1} placeholder={text.factor} />
-								<Input class="units-price" type="number" bind:value={unit.price} placeholder={text.unitPrice} {disabled} />
 							</div>
 						{:else}
 							<!-- Extended unit: field-row pattern — Badge STT trái, nút xoá phải, equation + barcode bên trong -->
 							<div class="unit-field-row" data-unit-key={unit.key}>
 								<Badge class="field-row-stt" label={String(index + 1)} size="xs" variant="solid" color="primary" data-test={`variant-unit-stt-${index}`} />
 								<div class="unit-equation">
+									<span class="unit-leading-one">1</span>
 									<Select
 										class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
 										placeholder={text.unitName} searchable clearable={false} onValueChange={(selected) => chooseUnit(unit.key, selected)}
@@ -370,8 +374,6 @@
 	.unit-card { display: flex; flex-direction: column; gap: 0.4rem; }
 	.units-row { display: flex; align-items: center; gap: 0.4rem; }
 	.units-row :global(.select-root), .units-row :global(.input-root) { flex: 1; min-width: 0; }
-	.units-row :global(.input-root.units-factor) { flex: 0 0 5.5rem !important; }
-	.units-row :global(.input-root.units-price) { flex: 0 0 8rem !important; }
 	.units-note { font-size: 0.72rem; color: var(--muted-foreground, #6b7280); margin: 0; }
 	.variant-row :global(.input-root) { flex: 1; min-width: 0; }
 	.attr-fieldset { border: 1px solid var(--default-300); border-radius: 0.75rem; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; }
@@ -381,19 +383,11 @@
 	@media (max-width: 640px) {
 		.units-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
 		.units-row :global(.select-root.unit-select) { grid-column: 1 / -1; width: 100%; }
-		.units-row :global(.input-root.units-factor), .units-row :global(.input-root.units-price) { width: 100%; min-width: 0; }
 	}
 
 	/* New unit row styles for extended units */
 	.base-unit-row {
 		gap: 0.5rem;
-	}
-
-	.base-unit-label {
-		font-size: 0.72rem;
-		color: var(--muted-foreground, #6b7280);
-		flex: 1;
-		min-width: 0;
 	}
 
 	/* Extended unit = field-row (pattern SupplierDetailPanel): Badge STT + nút xoá nổi trên viền */
@@ -472,6 +466,7 @@
 		min-width: 0;
 	}
 
+	.unit-leading-one,
 	.unit-equals {
 		color: var(--muted-foreground, #6b7280);
 		font-size: 0.875rem;

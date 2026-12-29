@@ -3718,6 +3718,7 @@
 				barcodes: validation.data.barcodes,
 				attributes: poVariantForm.attributes,
 				displayName: poVariantForm.displayName,
+				notes: poVariantForm.notes.trim(),
 				price: poVariantParseNumber(poVariantForm.price) ?? 0,
 				costPrice: poVariantParseNumber(poVariantForm.costPrice) ?? 0,
 				weight: poVariantParseNumber(poVariantForm.weight) ?? 0,
