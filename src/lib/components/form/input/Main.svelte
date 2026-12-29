@@ -3156,6 +3156,9 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 		// đè overlay (activeElement dừng trigger soft keyboard), caret ẩn.
 		configs.input.text?.ref?.blur();
 		if (configs.status.focus) configs.status.focus = false;
+		// B79 (yêu cầu 4): keyboard số ảo z-index 10500 > overlay 10495 — tắt ngay
+		// nếu đang mở, tránh che viewport khi camera bật.
+		hideVisualNumberKb();
 		// primeAudio trong gesture click — AudioContext resume trước khi beep sau
 		if (beepOnDerived) primeAudio();
 		scanOpen = true;
@@ -3413,6 +3416,7 @@ function handlePhoneKeydown(e: KeyboardEvent) {
 				scanPaused = false;
 				scanMode = 'import';
 				scanOpen = true;
+				hideVisualNumberKb(); // B79: kb số ảo không được đè overlay import
 				importBusy = true;
 				requestAnimationFrame(() => {
 					if (canvasEl) {

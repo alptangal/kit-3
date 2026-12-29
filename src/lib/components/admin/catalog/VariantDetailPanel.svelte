@@ -236,16 +236,72 @@
 	</TextField>
 </div>
 
+<div class="units-block">
+	<div class="units-head"><span class="modal-field-label">{text.units}</span></div>
+	{#if value.units.length > 0}
+		<div class="units-rows">
+			{#each value.units as unit, index (unit.key)}
+				<div class="unit-card" data-test={`variant-unit-${index}`} data-unit-key={unit.key}>
+					{#if index === 0}
+						<!-- Base unit: single Select row (Yêu cầu 2) — không còn label/factor/giá (factor cố định 1, giá bán là field riêng của form) -->
+						<div class="units-row base-unit-row">
+							<Select
+								class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
+								placeholder={text.unitName} searchable clearable={false} disabled onValueChange={(selected) => chooseUnit(unit.key, selected)}
+							/>
+						</div>
+					{:else}
+						<!-- Extended unit: field-row pattern — Badge STT trái, nút xoá phải, equation + barcode bên trong -->
+						<div class="unit-field-row" data-unit-key={unit.key}>
+							<Badge class="field-row-stt" label={String(index + 1)} size="xs" variant="solid" color="primary" data-test={`variant-unit-stt-${index}`} />
+							<div class="unit-equation">
+								<span class="unit-leading-one">1</span>
+								<Select
+									class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
+									placeholder={text.unitName} searchable clearable={false} onValueChange={(selected) => chooseUnit(unit.key, selected)}
+									{disabled}
+								/>
+								<span class="unit-equals">=</span>
+								<Input class="unit-factor-input" type="number" bind:value={unit.factor} minNumber={2} placeholder={text.factor} {disabled} />
+								<span class="unit-base-name">{value.units[0]?.name || ''}</span>
+							</div>
+							<button type="button" class="field-row-remove" aria-label={text.removeUnit} onclick={() => removeUnit(unit.key)} disabled={disabled}><Icon icon="lucide:x" /></button>
+							<div class="unit-barcode-row">
+								<Label class="unit-barcode-label">{text.unitBarcodes}</Label>
+								<Input
+									type="barcode"
+									bind:codes={unit.barcodes}
+									validateCode={(code, previous) => barcodeExists(code, unit.key, previous)}
+									placeholder={text.barcodePlaceholder}
+									cameraOn
+									importOn
+									updateOn
+									deleteOn
+									selectDeleteOn
+									selectAllOn
+									selectAllButtonOn
+									{disabled}
+								/>
+							</div>
+						</div>
+					{/if}
+					{#each unitErrors(unit.key) as issue, issueIndex (`${issue.message}-${'barcode' in issue ? issue.barcode : 'code' in issue ? issue.code : ''}-${issueIndex}`)}<span class="field-error" role="alert">{'barcode' in issue && issue.barcode ? `${issue.barcode}: ` : 'code' in issue && issue.code ? `${issue.code}: ` : ''}{issueText(issue)}</span>{/each}
+				</div>
+			{/each}
+			<!-- Add-unit ở DƯỚI CÙNG; chỉ enable khi các extended unit hiện có hợp lệ -->
+			<Button class="unit-add-button" variant="outline" size="sm" onClick={addUnit} disabled={extendedInvalid || disabled} data-test="variant-add-unit">{text.addUnit}</Button>
+			<p class="units-note">{text.unitsDescription}</p>
+		</div>
+	{/if}
+</div>
+
 <TextField name="variant-display-name" required>
 	<Label>{text.displayName}</Label>
 	<Input bind:value={value.displayName} placeholder={text.displayNamePlaceholder} {disabled} />
 	{#if errors.displayName}<span class="field-error" role="alert">{errors.displayName}</span>{/if}
 </TextField>
 
-<TextField name="variant-notes">
-	<Label>{text.notes}</Label>
-	<Textarea bind:value={value.notes} placeholder={text.notesPlaceholder} rows={2} {disabled} />
-</TextField>
+
 
 <div class="grid-2">
 	<TextField name="variant-price" required>
@@ -301,66 +357,12 @@
 		<TextField name="variant-low-stock"><Label>{text.lowStock}</Label><Input type="number" bind:value={value.lowStockThreshold} {disabled} /></TextField>
 		<TextField name="variant-status"><Label>{text.status}</Label><Select bind:value={value.status} options={statusOptions} clearable={false} name="variant-status" {disabled} /></TextField>
 	</div>
-
-	<div class="units-block">
-		<div class="units-head"><span class="modal-field-label">{text.units}</span></div>
-		{#if value.units.length > 0}
-			<div class="units-rows">
-				{#each value.units as unit, index (unit.key)}
-					<div class="unit-card" data-test={`variant-unit-${index}`} data-unit-key={unit.key}>
-						{#if index === 0}
-							<!-- Base unit: single Select row (Yêu cầu 2) — không còn label/factor/giá (factor cố định 1, giá bán là field riêng của form) -->
-							<div class="units-row base-unit-row">
-								<Select
-									class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
-									placeholder={text.unitName} searchable clearable={false} disabled onValueChange={(selected) => chooseUnit(unit.key, selected)}
-								/>
-							</div>
-						{:else}
-							<!-- Extended unit: field-row pattern — Badge STT trái, nút xoá phải, equation + barcode bên trong -->
-							<div class="unit-field-row" data-unit-key={unit.key}>
-								<Badge class="field-row-stt" label={String(index + 1)} size="xs" variant="solid" color="primary" data-test={`variant-unit-stt-${index}`} />
-								<div class="unit-equation">
-									<span class="unit-leading-one">1</span>
-									<Select
-										class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
-										placeholder={text.unitName} searchable clearable={false} onValueChange={(selected) => chooseUnit(unit.key, selected)}
-										{disabled}
-									/>
-									<span class="unit-equals">=</span>
-									<Input class="unit-factor-input" type="number" bind:value={unit.factor} minNumber={2} placeholder={text.factor} {disabled} />
-									<span class="unit-base-name">{value.units[0]?.name || ''}</span>
-								</div>
-								<button type="button" class="field-row-remove" aria-label={text.removeUnit} onclick={() => removeUnit(unit.key)} disabled={disabled}><Icon icon="lucide:x" /></button>
-								<div class="unit-barcode-row">
-									<Label class="unit-barcode-label">{text.unitBarcodes}</Label>
-									<Input
-										type="barcode"
-										bind:codes={unit.barcodes}
-										validateCode={(code, previous) => barcodeExists(code, unit.key, previous)}
-										placeholder={text.barcodePlaceholder}
-										cameraOn
-										importOn
-										updateOn
-										deleteOn
-										selectDeleteOn
-										selectAllOn
-										selectAllButtonOn
-										{disabled}
-									/>
-								</div>
-							</div>
-						{/if}
-						{#each unitErrors(unit.key) as issue, issueIndex (`${issue.message}-${'barcode' in issue ? issue.barcode : 'code' in issue ? issue.code : ''}-${issueIndex}`)}<span class="field-error" role="alert">{'barcode' in issue && issue.barcode ? `${issue.barcode}: ` : 'code' in issue && issue.code ? `${issue.code}: ` : ''}{issueText(issue)}</span>{/each}
-					</div>
-				{/each}
-				<!-- Add-unit ở DƯỚI CÙNG; chỉ enable khi các extended unit hiện có hợp lệ -->
-				<Button class="unit-add-button" variant="outline" size="sm" onClick={addUnit} disabled={extendedInvalid || disabled} data-test="variant-add-unit">{text.addUnit}</Button>
-				<p class="units-note">{text.unitsDescription}</p>
-			</div>
-		{/if}
-	</div>
 </fieldset>
+
+<TextField name="variant-notes">
+	<Label>{text.notes}</Label>
+	<Textarea bind:value={value.notes} placeholder={text.notesPlaceholder} rows={2} {disabled} />
+</TextField>
 
 <style lang="scss">
 	.grid-2 { display: grid; gap: 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); @media (max-width: 640px) { grid-template-columns: 1fr; } }

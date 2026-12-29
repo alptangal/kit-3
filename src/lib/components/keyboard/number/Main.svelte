@@ -95,6 +95,15 @@
 		}
 	}
 
+	// B79 (yêu cầu 4): nút DONE trên accessory bar — ẨN keyboard thủ công.
+	// Luồng ẩn giống bấm nền: onHide báo Input dọn cleaner/refCount/cursor/focus
+	// TRƯỚC, rồi mới xả target để host unmount.
+	function handleDone() {
+		numberKeyboardState.target?.onHide?.();
+		numberKeyboardState.target = null;
+		numberKeyboardState.syncVersion++;
+	}
+
 	let { ...props }: KeyboardNumberProps = $props();
 	let configs: KeyboardNumberConfigs = $state({
 		timeId: new Map(),
@@ -225,6 +234,11 @@
 		onpointerdown={handleKeyboardBackgroundClick}
 		ontouchstart={handleKeyboardBackgroundClick}
 	>
+	<div class="kb-done-bar">
+		<Button variant="primary" size="sm" onclick={handleDone} aria-label={client.browser?.language === 'vi' ? 'Ẩn bàn phím' : 'Hide keyboard'}>
+			{client.browser?.language === 'vi' ? 'Xong' : 'Done'}
+		</Button>
+	</div>
 	<Button {...KEY_PROPS} events={keyEvents('ac')}>AC</Button>
 	<div class="grid grid-cols-2">
 		<Button {...KEY_PROPS} events={keyEvents('(')}>(</Button>
@@ -241,7 +255,8 @@
 <style lang="scss">
 	.keyboard-number-root {
 		@apply grid grid-cols-4;
-		grid-template-rows: repeat(5, minmax(0, 1fr));
+		/* B79: hàng đầu = done-bar (auto), 5 hàng phím còn lại co giãn */
+		grid-template-rows: auto repeat(5, minmax(0, 1fr));
 		--safe-bottom: env(safe-area-inset-bottom, 0px);
 		--safe-top: env(safe-area-inset-top, 0px);
 		padding-bottom: max(16px, env(safe-area-inset-bottom));
@@ -301,6 +316,20 @@
 			@media (prefers-reduced-motion: reduce) {
 				transition: none;
 				&:active { transform: none; }
+			}
+		}
+		/* B79: accessory bar DONE — nút riêng, không cao full row như phím số */
+		.kb-done-bar {
+			grid-column: 1 / -1;
+			display: flex;
+			justify-content: flex-end;
+			align-items: center;
+			padding: 0.25rem 0.5rem;
+			/* Đặt SAU khối generic để thắng specificity khi override height */
+			:global(.button-root) {
+				height: auto;
+				min-height: 1.9rem;
+				font-weight: 600;
 			}
 		}
 	}
