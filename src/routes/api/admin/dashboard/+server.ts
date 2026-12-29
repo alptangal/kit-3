@@ -51,7 +51,8 @@ export const POST: RequestHandler = async (event) => {
 				ShipmentService.list(actor, { status: 'in_transit', page: 1, pageSize: 1 }),
 				POSService.listSessions(actor, { status: 'open', page: 1, pageSize: 10 }),
 				OrderAdminService.list(actor, { page: 1, pageSize: 8 }),
-				InventoryService.listStock(actor, { page: 1, pageSize: 8, includeZero: true })
+				// B78: tồn kho THẤT thật (<= ngưỡng lowStockThreshold) thay vì "kém nhất"
+				InventoryService.listLowStock(actor, { limit: 8 })
 			]);
 
 		const fulfill = <T>(p: PromiseSettledResult<T>, fallback: T): T =>

@@ -17,6 +17,10 @@
 		quantityOnHand?: number;
 		quantityReserved?: number;
 		updatedAt?: string | null;
+		// B78: từ JOIN variants khi includeThreshold
+		lowStockThreshold?: number | null;
+		variantSku?: string | null;
+		variantDisplayName?: string | null;
 	}
 
 	interface LotRow {
@@ -78,6 +82,8 @@
 			variant: { vi: 'Sản phẩm', en: 'Variant' },
 			branch: { vi: 'Chi nhánh', en: 'Branch' },
 			onHand: { vi: 'Tồn thực', en: 'On hand' },
+			// B78: ngưỡng cảnh báo từng biến thể (threshold riêng hoặc mặc định hệ thống)
+			threshold: { vi: 'Ngưỡng', en: 'Threshold' },
 			reserved: { vi: 'Đặt trước', en: 'Reserved' },
 			updated: { vi: 'Cập nhật', en: 'Updated' },
 			actions: { vi: 'Thao tác', en: 'Actions' }
@@ -254,6 +260,10 @@
 		return branch?.name ?? branchId;
 	}
 
+	// B78: fallback ngưỡng khi variant chưa set threshold riêng (server dùng settings;
+	// client không biết settings → dùng cùng giá trị default 10 trong DEFAULT_SYSTEM_SETTINGS)
+	const LOW_STOCK_DEFAULT_FALLBACK = 10;
+
 	function getVariantLabel(variantId?: string | null): string {
 		if (!variantId) return '—';
 		const variant = variantOptions.find((v) => v._id === variantId);
@@ -319,7 +329,9 @@
 						pageSize,
 						branchId: branchFilter || undefined,
 						variantId: variantFilter.trim() || undefined,
-						includeZero: includeZero || undefined
+						includeZero: includeZero || undefined,
+						// B78: JOIN variants lấy ngưỡng + tên/sku hiển thị
+						includeThreshold: true
 					}
 				},
 				encryptionKeys
@@ -473,10 +485,28 @@
 			noHighlight: true
 		},
 		{
+			// B78: ngưỡng cảnh báo của biến thể
+			id: 'threshold',
+			label: pageContents.stockTable.threshold[lang],
+			accessor: (row) => {
+				const r = row as unknown as StockRow;
+				const threshold = Number(r.lowStockThreshold ?? 0);
+				return String(threshold > 0 ? threshold : LOW_STOCK_DEFAULT_FALLBACK);
+			},
+			noHighlight: true
+		},
+		{
 			id: 'onHand',
 			label: pageContents.stockTable.onHand[lang],
 			sortable: true,
 			accessor: (row) => String((row as unknown as StockRow).quantityOnHand ?? 0),
+			// B78: ô đỏ khi tồn <= ngưỡng (pill danger)
+			status: (value, row) => {
+				const r = row as unknown as StockRow;
+				const qty = Number(r.quantityOnHand ?? 0);
+				const threshold = Number(r.lowStockThreshold ?? 0) || LOW_STOCK_DEFAULT_FALLBACK;
+				return qty <= threshold ? 'danger' : undefined;
+			},
 			noHighlight: true
 		},
 		{

@@ -383,6 +383,7 @@ async function resolveActorName(userId: string): Promise<string | null> {
 // ActorContext dùng chung từ users.ts — export lại để tương thích import cũ từ file này.
 import type { ActorContext } from './users';
 import { Users } from './users';
+import { checkLowStockAfterDecrease } from './stock-alerts';
 export type { ActorContext };
 
 type POItem = {
@@ -2187,6 +2188,16 @@ static async listPurchaseOrders(
       let ok = updRes.ok && (updRes.data?.results?.length ?? 0) > 0;
       // Doc stock chưa tồn tại → không có gì để trả → coi là fail (thiếu tồn)
       if (ok) {
+        // B78: cảnh báo tồn kho thấp khi GIẢM (best-effort, không throw)
+        const quantityAfterReturn = Number(updRes.data?.results?.[0]?.quantityOnHand);
+        if (Number.isFinite(quantityAfterReturn)) {
+          await checkLowStockAfterDecrease({
+            variantId: item.variantId,
+            branchId: input.branchId,
+            quantityAfter: quantityAfterReturn
+          });
+        }
+
         // Log stock movement 'purchase_return'
         await cbStockMovementsRef.document.create({
           documentKey: `${item.variantId}_${input.branchId}_${Date.now()}_prt${Math.random().toString(36).substring(2, 6)}`,

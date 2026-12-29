@@ -21,6 +21,7 @@ import { cbData } from '$modules/couchbase/clients';
 import { PermissionChecker } from '$modules/rbac/permission-checker';
 import type { ActorContext } from './users';
 import { broadcastDbChange } from '../db-broadcast';
+import { checkLowStockAfterDecrease } from './stock-alerts';
 
 const cbTransfers = cbData('stock_transfers');
 const cbInventoryStock = cbData('inventory_stock');
@@ -383,6 +384,9 @@ export class TransferService {
 				createdAt: now
 			}
 		});
+
+		// B78: cảnh báo tồn kho thấp khi GIẢM (best-effort, không throw)
+		await checkLowStockAfterDecrease({ variantId, branchId, quantityAfter: current - quantity });
 
 		return { ok: true };
 	}

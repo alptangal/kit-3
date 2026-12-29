@@ -256,6 +256,21 @@ export class SystemSettingsService {
 		}
 	}
 
+	/**
+	 * Ngưỡng tồn kho thấp mặc định (commerce.lowStockThreshold) — KHÔNG cần quyền,
+	 * dùng nội bộ (stock-alerts, listLowStock). Document chưa có / lỗi → 10.
+	 */
+	static async getLowStockDefault(): Promise<number> {
+		try {
+			const res = await cbSystem.document.get({ documentKey: SETTINGS_DOCUMENT_KEY });
+			const merged = mergeWithDefaults(res.ok ? (res.data as { settings?: SystemSettingsPatch })?.settings : undefined);
+			const value = merged.commerce.lowStockThreshold;
+			return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 10;
+		} catch {
+			return 10;
+		}
+	}
+
 	/** Cập nhật settings — CHỈ 'owner'. Ghép patch lên settings hiện có (deep merge). */
 	static async update(
 		actor: ActorContext,

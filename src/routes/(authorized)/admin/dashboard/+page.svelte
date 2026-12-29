@@ -42,6 +42,11 @@
 		branchId?: string;
 		quantityOnHand?: number;
 		quantityReserved?: number;
+		// B78: thông tin từ JOIN variants/branches
+		lowStockThreshold?: number | null;
+		variantSku?: string | null;
+		variantDisplayName?: string | null;
+		branchName?: string | null;
 	}
 
 	interface DashboardData {
@@ -84,7 +89,8 @@
 		sections: {
 			recentOrders: { vi: 'Đơn hàng gần đây', en: 'Recent orders' },
 			openPosSessions: { vi: 'Phiên POS đang mở', en: 'Open POS sessions' },
-			lowStock: { vi: 'Tồn kho thấp (kém nhất)', en: 'Lowest stock' }
+			// B78: mục tồn kho thấp giờ là cảnh báo thật (<= ngưỡng)
+			lowStock: { vi: 'Cảnh báo tồn kho thấp', en: 'Low stock alerts' }
 		},
 		table: {
 			orderCode: { vi: 'Mã đơn', en: 'Order' },
@@ -96,7 +102,8 @@
 			totalSales: { vi: 'Doanh số', en: 'Sales' },
 			variant: { vi: 'Biến thể', en: 'Variant' },
 			onHand: { vi: 'Tồn kho', en: 'On hand' },
-			reserved: { vi: 'Đặt trước', en: 'Reserved' }
+			reserved: { vi: 'Đặt trước', en: 'Reserved' },
+			threshold: { vi: 'Ngưỡng', en: 'Threshold' }
 		},
 		orderStatuses: {
 			pending: { vi: 'Chờ xử lý', en: 'Pending' },
@@ -331,14 +338,16 @@
 								<tr>
 									<th scope="col">{pageContents.table.variant[lang]}</th>
 									<th scope="col">{pageContents.table.onHand[lang]}</th>
+									<th scope="col">{pageContents.table.threshold[lang]}</th>
 									<th scope="col">{pageContents.table.reserved[lang]}</th>
 								</tr>
 							</thead>
 							<tbody>
 								{#each data.lowStock as row (row._id)}
 									<tr>
-										<td class="col-code">{row.variantId ?? '—'}</td>
-										<td class="col-num">{formatCount(row.quantityOnHand)}</td>
+										<td class="col-code">{(row.variantDisplayName || row.variantSku || row.variantId) ?? '—'}</td>
+										<td class="col-num low-qty">{formatCount(row.quantityOnHand)}</td>
+										<td class="col-num">{formatCount(row.lowStockThreshold ?? 0)}</td>
 										<td class="col-num">{formatCount(row.quantityReserved)}</td>
 									</tr>
 								{/each}
@@ -525,6 +534,12 @@
 
 	.col-num {
 		font-variant-numeric: tabular-nums;
+	}
+
+	/* B78: ô đỏ cho số tồn <= ngưỡng */
+	.low-qty {
+		color: var(--destructive, #dc2626);
+		font-weight: 700;
 	}
 
 	.col-status {

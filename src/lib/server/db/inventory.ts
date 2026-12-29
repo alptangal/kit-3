@@ -11,6 +11,7 @@ import type {
   Branch
 } from '$modules/schema';
 import { PermissionChecker } from '$modules/rbac/permission-checker';
+import { SystemSettingsService } from './system-settings';
 
 const cbInventoryStock = cbData('inventory_stock');
 const cbInventoryLots = cbData('inventory_lots');
@@ -128,6 +129,7 @@ interface StockMovementListResult {
 
 // ActorContext dùng chung từ users.ts — export lại để tương thích import cũ từ file này.
 import type { ActorContext } from './users';
+import { checkLowStockAfterDecrease } from './stock-alerts';
 export type { ActorContext };
 
 /**
@@ -162,7 +164,9 @@ export class InventoryService {
       variantId?: string;
       page?: number;
       pageSize?: number;
-      includeZero?: boolean
+      includeZero?: boolean;
+      // B78: JOIN variants lấy lowStockThreshold/sku/displayName cho cột 'Ngưỡng' + ô đỏ.
+      includeThreshold?: boolean;
     } = {}
   ): Promise<{ success: false; messages: TranslateContent } | ({ success: true } & InventoryStockListResult)> {
     const scope = await PermissionChecker.getScope(actor.roleName, 'inventory:read');
@@ -199,15 +203,30 @@ export class InventoryService {
 
     const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const selectClause = 'META().id AS _id, ' + INVENTORY_STOCK_ADMIN_SAFE_FIELDS.map((f) => `\`${f}\``).join(', ');
+    // B78: từ khóa JOIN → alias s để JOIN được variants
+    const fromClause = options.includeThreshold
+      ? `${inventoryStockKeyspace} AS s`
+      : inventoryStockKeyspace;
+    const dataSelectClause = options.includeThreshold
+      ? 'META(s).id AS _id, s.`variantId`, s.`branchId`, s.`quantityOnHand`, s.`quantityReserved`, s.`updatedAt`, v.`lowStockThreshold` AS lowStockThreshold, v.`sku` AS variantSku, v.`displayName` AS variantDisplayName'
+      : selectClause;
+    const joinClause = options.includeThreshold
+      ? ` LEFT JOIN \`${cb_bucketName}\`.\`${cb_scopeName}\`.\`product_variants\` AS v ON META(v).id = s.variantId`
+      : '';
+    // COUNT vẫn dùng alias-free where — điều kiện chỉ chạm field của stock nên JOIN không cần cho count
+    const countWhere = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const dataWhereClause = conditions.length
+      ? `WHERE ${conditions.map((c) => (options.includeThreshold ? c.replace(/\bvariantId = /g, 's.variantId = ').replace(/\bbranchId = /g, 's.branchId = ').replace(/\(quantityOnHand/g, '(s.quantityOnHand').replace(/\bquantityReserved > 0/g, 's.quantityReserved > 0') : c)).join(' AND ')}`
+      : '';
 
     const [countRes, dataRes] = await Promise.all([
       cbInventoryStock.document.query({
-        statement: `SELECT RAW COUNT(*) FROM ${inventoryStockKeyspace} ${whereClause}`,
+        statement: `SELECT RAW COUNT(*) FROM ${inventoryStockKeyspace} ${countWhere}`,
         args,
         readonly: true
       }),
       cbInventoryStock.document.query({
-        statement: `SELECT ${selectClause} FROM ${inventoryStockKeyspace} ${whereClause} LIMIT ${pageSize} OFFSET ${offset}`,
+        statement: `SELECT ${dataSelectClause} FROM ${fromClause}${joinClause} ${dataWhereClause} ORDER BY META(s).id LIMIT ${pageSize} OFFSET ${offset}`,
         args,
         readonly: true
       })
@@ -218,9 +237,76 @@ export class InventoryService {
     }
 
     const total = Number(countRes.data?.results?.[0] ?? 0);
-    const items = (dataRes.data?.results ?? []).map(sanitizeInventoryStockForAdmin);
+    const items = (dataRes.data?.results ?? []).map((row: Record<string, unknown>) =>
+      options.includeThreshold
+        ? {
+            // B78: row JOIN đã đủ safe fields + threshold/sku/displayName — loại field lạ
+            _id: row._id,
+            variantId: row.variantId,
+            branchId: row.branchId,
+            quantityOnHand: row.quantityOnHand,
+            quantityReserved: row.quantityReserved,
+            updatedAt: row.updatedAt,
+            lowStockThreshold: row.lowStockThreshold,
+            variantSku: row.variantSku,
+            variantDisplayName: row.variantDisplayName
+          }
+        : sanitizeInventoryStockForAdmin(row as InventoryStock & { _id: string })
+    );
 
     return { success: true, items, total, page, pageSize };
+  }
+
+  /**
+   * B78: danh sách tồn kho THẤT (quantityOnHand <= ngưỡng) cho dashboard.
+   * Ngưỡng mỗi variant = lowStockThreshold > 0 ? lowStockThreshold : default (settings).
+   * JOIN branches lấy tên chi nhánh; sắp tồn tăng dần (khan nhất lên đầu).
+   */
+  static async listLowStock(
+    actor: ActorContext,
+    options: { limit?: number } = {}
+  ): Promise<{ success: false; messages: TranslateContent } | ({ success: true } & { items: Record<string, unknown>[] })> {
+    const scope = await PermissionChecker.getScope(actor.roleName, 'inventory:read');
+    if (!scope) return { success: false, messages: adminMessages.permissionDenied };
+
+    const limit = Math.min(50, Math.max(1, options.limit ?? 8));
+    const defaultThreshold = await SystemSettingsService.getLowStockDefault();
+
+    const conditions: string[] = [];
+    const args: (string | number)[] = [];
+    if (scope === 'own_branch') {
+      if (!actor.branchId) return { success: false, messages: adminMessages.permissionDenied };
+      conditions.push('s.branchId = $1');
+      args.push(actor.branchId);
+    }
+    // quantityOnHand <= ngưỡng (threshold > 0 thì dùng threshold, không thì default)
+    conditions.push(`s.quantityOnHand <= COALESCE(NULLIF(v.lowStockThreshold, 0), $${args.length + 1})`);
+    args.push(defaultThreshold);
+
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
+    const variantsKeyspace = `\`${cb_bucketName}\`.\`${cb_scopeName}\`.\`product_variants\``;
+
+    const dataRes = await cbInventoryStock.document.query({
+      statement: `
+        SELECT META(s).id AS _id, s.variantId, s.branchId, s.quantityOnHand, s.quantityReserved, s.updatedAt,
+               v.lowStockThreshold, v.sku AS variantSku, v.displayName AS variantDisplayName,
+               b.name AS branchName
+        FROM ${inventoryStockKeyspace} AS s
+        LEFT JOIN ${variantsKeyspace} AS v ON META(v).id = s.variantId
+        LEFT JOIN ${branchesKeyspace} AS b ON META(b).id = s.branchId
+        ${whereClause}
+        ORDER BY s.quantityOnHand ASC
+        LIMIT ${limit}
+      `,
+      args,
+      readonly: true
+    });
+
+    if (!dataRes.ok) {
+      return { success: false, messages: adminMessages.queryFailed };
+    }
+
+    return { success: true, items: dataRes.data?.results ?? [] };
   }
 
   /**
@@ -360,6 +446,11 @@ export class InventoryService {
       performedBy,
       note
     );
+
+    // B78: cảnh báo tồn kho thấp khi GIẢM xuyên ngưỡng (best-effort, không throw)
+    if (change < 0) {
+      await checkLowStockAfterDecrease({ variantId, branchId, quantityAfter: Number(newQuantityOnHand) });
+    }
 
     return { success: true, updatedStock: sanitizeInventoryStockForAdmin({...updatedStockResult.stock as any}) };
   }

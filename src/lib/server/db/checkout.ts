@@ -11,6 +11,7 @@ import type { TranslateContent } from '$interfaces/basic';
 import { cb_bucketName, cb_scopeName } from '$env/static/private';
 import { cbData } from '$modules/couchbase/clients';
 import type { ActorContext } from '$lib/server/db/products';
+import { checkLowStockAfterDecrease } from '$lib/server/db/stock-alerts';
 import { QrPaymentService, isQrPaymentMethod } from '$lib/server/db/qr-payments';
 import { checkouts as checkoutMessages } from '../messages/db';
 
@@ -116,6 +117,9 @@ export class CheckoutService {
 			});
 			if (!res.ok) {
 				console.error('[CheckoutService.deductStock] update failed', variantId, branchId);
+			} else {
+				// B78: cảnh báo tồn kho thấp khi GIẢM (best-effort, không throw)
+				await checkLowStockAfterDecrease({ variantId, branchId });
 			}
 		} catch (e) {
 			console.error('[CheckoutService.deductStock] error', variantId, e);
