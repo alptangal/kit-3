@@ -84,6 +84,7 @@
 					product: 'Sản phẩm', productPlaceholder: 'Tất cả sản phẩm', createProduct: 'Tạo mới',
 					sku: 'Mã SKU', skuPlaceholder: 'Nhập SKU', barcode: 'Mã vạch / QR', barcodePlaceholder: 'Nhập mã rồi Enter',
 					displayName: 'Tên hiển thị', displayNamePlaceholder: 'Nhập tên hiển thị', notes: 'Ghi chú', notesPlaceholder: 'Ghi chú nội bộ về biến thể (tùy chọn)', price: 'Giá bán', costPrice: 'Giá vốn',
+					createUnit: 'Tạo đơn vị mới',
 					weight: 'Trọng lượng (g)', attributes: 'Thuộc tính', addAttribute: 'Thêm thuộc tính', attributeName: 'Tên thuộc tính (vd: Size)',
 					attributeValue: 'Giá trị (vd: M)', inventory: 'Nâng cao', trackLot: 'Theo dõi lô', trackExpiry: 'Theo dõi hạn dùng',
 					trackSerial: 'Theo dõi serial/IMEI', lowStock: 'Ngưỡng tồn kho thấp', status: 'Trạng thái', units: 'Đơn vị quy đổi',
@@ -99,6 +100,7 @@
 					product: 'Product', productPlaceholder: 'All Products', createProduct: 'Create new',
 					sku: 'SKU', skuPlaceholder: 'Enter SKU', barcode: 'Barcode / QR', barcodePlaceholder: 'Enter a code and press Enter',
 					displayName: 'Display Name', displayNamePlaceholder: 'Enter display name', notes: 'Notes', notesPlaceholder: 'Internal notes about this variant (optional)', price: 'Price', costPrice: 'Cost Price',
+					createUnit: 'Create new unit',
 					weight: 'Weight (g)', attributes: 'Attributes', addAttribute: 'Add Attribute', attributeName: 'Attribute (e.g., Size)',
 					attributeValue: 'Value (e.g., M)', inventory: 'Advanced', trackLot: 'Track Lots', trackExpiry: 'Track Expiry',
 					trackSerial: 'Track Serial/IMEI', lowStock: 'Low Stock Threshold', status: 'Status', units: 'Unit conversions',
@@ -112,8 +114,10 @@
 				}
 	);
 
+	const createdUnitOptions = $state<VariantUnitOption[]>([]);
+
 	const allUnitOptions = $derived.by(() => {
-		const options = [...unitOptions];
+		const options = [...unitOptions, ...createdUnitOptions];
 		for (const unit of value.units) {
 			if (!unit.name.trim()) continue;
 			const matchingOption = options.find((option) => unitMatchesOption(unit, option));
@@ -122,6 +126,22 @@
 		}
 		return options;
 	});
+
+	function createUnitOption(unitKey: string, name: string) {
+		const trimmed = name.trim();
+		if (!trimmed) return;
+		const optionValue = `new:${trimmed}`;
+		const option: VariantUnitOption = { value: optionValue, label: trimmed, name: trimmed };
+		createdUnitOptions.push(option);
+		// Gán ngay cho row đang thao tác
+		const unit = value.units.find((u) => u.key === unitKey);
+		if (unit) {
+			unit.selection = optionValue;
+			unit.unitId = '';
+			unit.name = trimmed;
+			clearUnitIssue(unitKey);
+		}
+	}
 
 	function issueText(issue: VariantValidationIssue | BarcodeConflict) {
 		if (issue.message in text) return text[issue.message as keyof typeof text] as string;
@@ -235,6 +255,11 @@
 		{#each barcodeConflicts.filter((issue) => !issue.unitKey) as issue (issue.code)}<span class="field-error" role="alert">{issue.code}: {issueText(issue)}</span>{/each}
 	</TextField>
 </div>
+<TextField name="variant-display-name" required>
+	<Label>{text.displayName}</Label>
+	<Input bind:value={value.displayName} placeholder={text.displayNamePlaceholder} {disabled} />
+	{#if errors.displayName}<span class="field-error" role="alert">{errors.displayName}</span>{/if}
+</TextField>
 
 <div class="units-block">
 	<div class="units-head"><span class="modal-field-label">{text.units}</span></div>
@@ -247,25 +272,25 @@
 						<div class="units-row base-unit-row">
 							<Select
 								class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
-								placeholder={text.unitName} searchable clearable={false} {disabled} onValueChange={(selected) => chooseUnit(unit.key, selected)}
+								placeholder={text.unitName} searchable clearable={false} allowCreate createOptionLabel={text.createUnit} onOptionCreate={(val, label) => createUnitOption(unit.key, label)} {disabled} onValueChange={(selected) => chooseUnit(unit.key, selected)}
 							/>
 						</div>
 					{:else}
 						<!-- Extended unit: field-row pattern — Badge STT trái, nút xoá phải, equation + barcode bên trong -->
 						<div class="unit-field-row" data-unit-key={unit.key}>
-							<Badge class="field-row-stt" label={String(index + 1)} size="xs" variant="solid" color="primary" data-test={`variant-unit-stt-${index}`} />
+							<Badge class="field-row-stt" label={String(index)} size="xs" variant="solid" color="primary" data-test={`variant-unit-stt-${index}`} />
 							<div class="unit-equation">
 								<span class="unit-leading-one">1</span>
 								<Select
 									class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
-									placeholder={text.unitName} searchable clearable={false} onValueChange={(selected) => chooseUnit(unit.key, selected)}
-									{disabled}
+									placeholder={text.unitName} searchable clearable={false} allowCreate createOptionLabel={text.createUnit} onOptionCreate={(val, label) => createUnitOption(unit.key, label)} {disabled} onValueChange={(selected) => chooseUnit(unit.key, selected)}
+
 								/>
 								<span class="unit-equals">=</span>
 								<Input class="unit-factor-input" type="number" bind:value={unit.factor} minNumber={2} placeholder={text.factor} {disabled} />
 								<span class="unit-base-name">{value.units[0]?.name || ''}</span>
 							</div>
-							<button type="button" class="field-row-remove" aria-label={text.removeUnit} onclick={() => removeUnit(unit.key)} disabled={disabled}><Icon icon="lucide:x" /></button>
+							<Button variant="ghost" size="sm" color="error" class="field-row-remove" aria-label={text.removeUnit} onclick={() => removeUnit(unit.key)} disabled={disabled}><Icon icon="lucide:x" /></Button>
 							<div class="unit-barcode-row">
 								<Label class="unit-barcode-label">{text.unitBarcodes}</Label>
 								<Input
@@ -294,14 +319,6 @@
 		</div>
 	{/if}
 </div>
-
-<TextField name="variant-display-name" required>
-	<Label>{text.displayName}</Label>
-	<Input bind:value={value.displayName} placeholder={text.displayNamePlaceholder} {disabled} />
-	{#if errors.displayName}<span class="field-error" role="alert">{errors.displayName}</span>{/if}
-</TextField>
-
-
 
 <div class="grid-2">
 	<TextField name="variant-price" required>
@@ -416,44 +433,45 @@
 		box-shadow: 0 0 0 2px var(--background);
 	}
 
-	.unit-add-button {
+	:global(.unit-add-button.button-root) {
 		align-self: flex-start;
 	}
 
-	.field-row-remove {
-		position: absolute;
-		top: 0;
-		right: 0.6rem;
-		transform: translate(50%, -50%);
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 1.15rem;
-		height: 1.15rem;
-		padding: 0;
-		border: 1px solid var(--border);
-		border-radius: 9999px;
-		background: var(--background);
-		color: var(--muted-foreground, #6b7280);
-		font-size: 0.7rem;
-		line-height: 1;
-		cursor: pointer;
+	/* field-row-remove = Button ghost error (icon X do) - chi ep geometry hinh tron nho + nen dac mask vien card */
+	:global(.field-row-remove.button-root) {
+		position: absolute !important;
+		top: 0 !important;
+		right: 0.6rem !important;
+		transform: translate(50%, -50%) !important;
+		width: 1.15rem !important;
+		height: 1.15rem !important;
+		min-height: 1.15rem !important;
+		max-height: 1.15rem !important;
+		min-width: 1.15rem !important;
+		padding: 0 !important;
+		border-radius: 9999px !important;
+		background: var(--background) !important;
+		font-size: 0.7rem !important;
+		line-height: 1 !important;
+		overflow: visible !important;
+		box-shadow: 0 0 0 2px var(--background);
 	}
 
-	.field-row-remove:hover {
-		background: color-mix(in srgb, var(--error, #ef4444) 10%, transparent);
-		color: var(--error, #ef4444);
-		border-color: var(--error, #ef4444);
+	:global(.field-row-remove.button-root):hover {
+		background: color-mix(in srgb, var(--error, #ef4444) 10%, transparent) !important;
 	}
 
 	@media (pointer: coarse) {
-		.field-row-remove {
-			width: 1.75rem;
-			height: 1.75rem;
-			font-size: 0.8rem;
+		:global(.field-row-remove.button-root) {
+			width: 1.75rem !important;
+			height: 1.75rem !important;
+			min-height: 1.75rem !important;
+			max-height: 1.75rem !important;
+			min-width: 1.75rem !important;
+			font-size: 0.8rem !important;
 		}
 
-		.field-row-remove::after {
+		:global(.field-row-remove.button-root)::after {
 			content: '';
 			position: absolute;
 			inset: -0.5rem;
@@ -474,7 +492,7 @@
 		font-size: 0.875rem;
 	}
 
-	.unit-factor-input {
+	:global(.unit-factor-input.input-root) {
 		flex: 0 0 5rem !important;
 	}
 
@@ -509,7 +527,7 @@
 			justify-content: start;
 		}
 
-		.unit-factor-input {
+		:global(.unit-factor-input.input-root) {
 			flex: 1 1 4rem !important;
 			min-width: 0;
 		}
