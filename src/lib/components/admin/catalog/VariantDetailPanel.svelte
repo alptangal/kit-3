@@ -484,28 +484,41 @@
 		gap: 0.35rem;
 		flex: 1;
 		min-width: 0;
+		flex-wrap: nowrap; /* ép 1 hàng, không xuống dòng */
+	}
+
+	.unit-equation :global(.select-root) {
+		flex: 1;
+		min-width: 0; /* Select chiếm phần còn lại và co được khi khít chỗ */
 	}
 
 	.unit-leading-one,
 	.unit-equals {
 		color: var(--muted-foreground, #6b7280);
 		font-size: 0.875rem;
+		flex-shrink: 0; /* không co text "1" và "=" */
 	}
 
 	:global(.unit-factor-input.input-root) {
 		flex: 0 0 5rem !important;
+		min-width: 0;
 	}
 
 	.unit-base-name {
 		color: var(--muted-foreground, #6b7280);
 		font-size: 0.8125rem;
 		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		min-width: 0; /* cho phép co lại khi khít chỗ */
+		flex-shrink: 1;
 	}
 
 	.unit-barcode-row {
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;
+		margin-top: 0.25rem; /* nén khoảng cách dưới equation */
 	}
 
 	.unit-barcode-label {
@@ -523,19 +536,24 @@
 
 	@media (max-width: 640px) {
 		.unit-equation {
-			flex-wrap: wrap;
+			flex-wrap: nowrap; /* vẫn ép 1 hàng mobile */
 			justify-content: start;
 		}
 
 		:global(.unit-factor-input.input-root) {
-			flex: 1 1 4rem !important;
+			flex: 0 0 4rem !important;
 			min-width: 0;
+		}
+
+		.unit-base-name {
+			font-size: 0.75rem;
 		}
 
 		.unit-barcode-row {
 			flex-direction: column;
 			align-items: stretch;
 			gap: 0.25rem;
+			margin-top: 0.125rem;
 		}
 
 		.unit-barcode-label {

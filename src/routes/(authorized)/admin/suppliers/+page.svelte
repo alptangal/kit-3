@@ -3647,6 +3647,35 @@
 		}
 	}
 
+	// Force-refresh variant detail from server (bypass memory cache) — dùng khi cần dữ liệu mới nhất sau save
+	async function refreshVariantFullEditor() {
+		// Được gọi từ trong submitVariantFullForm (đang giữ variantDetailBusy) nên KHÔNG guard busy ở đây
+		if (!variantDetailId || !encryptionKeys) return;
+		variantDetailBusy = true;
+		variantDetailError = undefined;
+		try {
+			const response = await encryption.fetchSecure(
+				"/api/admin/variants/detail",
+				{ method: "POST", body: { documentKey: variantDetailId } },
+				encryptionKeys
+			);
+			if (response.ok) {
+				const detail = (response.data ?? null) as Record<string, unknown> | null;
+				poVariantTarget = detail;
+				poVariantForm = normalizeVariantFormData(detail ?? {});
+				poVariantErrors = {};
+				if (detail) cachePOVariantUnits(variantDetailId, detail.units);
+			} else {
+				variantDetailError = resolveServerMessage(response.message, lang, pageContents.toasts.poVariantUpdateFailed);
+			}
+		} catch (err) {
+			variantDetailError = resolveServerMessage(undefined, lang, pageContents.toasts.poVariantUpdateFailed);
+			if (import.meta.env.DEV) console.error("[admin/suppliers] variant detail refresh failed:", err);
+		} finally {
+			variantDetailBusy = false;
+		}
+	}
+
 	// B60: validate form variant (productId/sku/displayName required + price >= 0).
 	function poVariantValidate(): boolean {
 		poVariantErrors = {};
@@ -3740,8 +3769,10 @@
 			if (response.ok) {
 				showToast(pageContents.toasts.poVariantUpdated[lang], "success");
 				cachePOVariantUnits(String(poVariantTarget._id), payload.units);
+				// Sau khi save thành công, refresh variant detail từ server để đảm bảo dữ liệu mới nhất (kể cả units mở rộng)
+				await refreshVariantFullEditor();
 				variantDetailDisplay = false;
-			await fetchPOCatalogUnits();
+				await fetchPOCatalogUnits();
 				await loadVariantOptions();
 			} else {
 				variantDetailError = resolveServerMessage(response.message, lang, pageContents.toasts.poVariantUpdateFailed);
