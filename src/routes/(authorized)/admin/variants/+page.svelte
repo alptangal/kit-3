@@ -252,6 +252,28 @@
 		}
 	}
 
+	// Callback persist unit mới từ allowCreate (VariantDetailPanel)
+	async function createUnitCatalog(name: string): Promise<{ value: string; unitId?: string; name: string } | null> {
+		if (!encryptionKeys) return null;
+		try {
+			const response = await encryption.fetchSecure('/api/admin/units/create', { method: 'POST', body: { name, status: 'active' } }, encryptionKeys);
+			if (!response.ok) {
+				// Nếu trùng tên — tìm trong catalogUnits
+				const existing = catalogUnits.find((u) => u.name.toLowerCase() === name.toLowerCase());
+				if (existing) return { value: existing.value, unitId: existing.unitId, name: existing.name };
+				return null;
+			}
+			const unit = (response.data as { unit?: { _id: string; name: string } } | undefined)?.unit;
+			if (!unit) return null;
+			// Thêm vào catalogUnits cục bộ để dùng ngay
+			catalogUnits = [...catalogUnits, { value: unit._id, unitId: unit._id, name: unit.name, label: unit.name }];
+			return { value: unit._id, unitId: unit._id, name: unit.name };
+		} catch (err) {
+			if (import.meta.env.DEV) console.error('[admin/variants] create unit catalog failed:', err);
+			return null;
+		}
+	}
+
 	// ── B54: chuẩn UI/UX theo page suppliers ──
 	const PREFS_KEY = '/admin/variants';
 	let isMobile = $derived(client.browser?.isMobile ?? false);
@@ -1392,8 +1414,39 @@
 				);
 				// B9: save thành công → xoá draft (chỉ khi đúng form vừa submit).
 				if (draftFormKey && draftUserId) clearDraft(draftUserId, draftFormKey);
-				closeModals();
-				void fetchVariants();
+				if (editingVariant) {
+					// UPDATE: giữ modal mở, mark clean, refresh list nền
+					closeGuard.markClean();
+					void fetchVariants();
+					void fetchLatestPriceHint(editingVariant._id);
+				} else {
+					// CREATE: chuyển sang chế độ EDIT của variant vừa tạo, giữ modal mở
+					const newDocKey = (response.data as { documentKey?: string } | undefined)?.documentKey;
+					if (newDocKey) {
+						// Fetch variant đầy đủ từ server để có _id, displayName, v.v.
+						const detailResponse = await encryption.fetchSecure('/api/admin/variants/detail', { method: 'POST', body: { documentKey: newDocKey } }, encryptionKeys);
+						if (detailResponse.ok && detailResponse.data) {
+							const newVariant = detailResponse.data as VariantListItem;
+							editingVariant = newVariant;
+							draftFormKey = `variants:edit:${newDocKey}`;
+							draftUserId = currentUserId();
+							draftAutosaveArmed = false;
+							closeGuard.markClean();
+							// Cập nhật breadcrumb title
+							// (ModalHeader dùng editingVariant để show editTitle)
+							void fetchVariants();
+							void fetchLatestPriceHint(newDocKey);
+						} else {
+							// Fallback: đóng modal nếu không lấy được detail
+							closeModals();
+							void fetchVariants();
+						}
+					} else {
+						// Fallback: không có documentKey → đóng modal
+						closeModals();
+						void fetchVariants();
+					}
+				}
 			} else {
 				showToast(
 					resolveServerMessage(response.message, lang, pageContents.states.operationFailed),
@@ -1950,6 +2003,7 @@
 					loadProductOptions={loadFormProductOptions}
 					onProductCreate={openQuickCreate}
 					onProductDetail={() => void openEntityEdit()}
+					onUnitCreate={createUnitCatalog}
 				>
 					{#snippet image()}
 						<ImageUpload bind:value={formData.imageUrl} label={pageContents.imageLabel[lang]} />

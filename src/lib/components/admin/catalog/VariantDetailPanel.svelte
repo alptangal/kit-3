@@ -36,6 +36,8 @@
 		/** Khoá toàn bộ input khi page đang submit (đồng bộ chuẩn ProductDetailPanel). */
 		disabled?: boolean;
 		image?: Snippet;
+		/** Callback persist đơn vị mới khi allowCreate — server tạo unit, trả về option thật (value = _id). */
+		onUnitCreate?: (name: string) => Promise<{ value: string; unitId?: string; name: string } | null>;
 	}
 </script>
 
@@ -116,6 +118,9 @@
 
 	const createdUnitOptions = $state<VariantUnitOption[]>([]);
 
+	// Callback persist unit mới (được truyền từ page variants/suppliers)
+	let onUnitCreate: ((name: string) => Promise<{ value: string; unitId?: string; name: string } | null>) | undefined;
+
 	const allUnitOptions = $derived.by(() => {
 		const options = [...unitOptions, ...createdUnitOptions];
 		for (const unit of value.units) {
@@ -127,19 +132,39 @@
 		return options;
 	});
 
-	function createUnitOption(unitKey: string, name: string) {
+	async function createUnitOption(unitKey: string, name: string) {
 		const trimmed = name.trim();
 		if (!trimmed) return;
-		const optionValue = `new:${trimmed}`;
-		const option: VariantUnitOption = { value: optionValue, label: trimmed, name: trimmed };
-		createdUnitOptions.push(option);
-		// Gán ngay cho row đang thao tác
+		// Tạo option tạm trước khi server trả về
+		const tempValue = `new:${trimmed}`;
+		const tempOption: VariantUnitOption = { value: tempValue, label: trimmed, name: trimmed };
+		createdUnitOptions.push(tempOption);
+		// Gán ngay cho row đang thao tác (bind:value của Select sẽ là tempValue)
 		const unit = value.units.find((u) => u.key === unitKey);
 		if (unit) {
-			unit.selection = optionValue;
+			unit.selection = tempValue;
 			unit.unitId = '';
 			unit.name = trimmed;
 			clearUnitIssue(unitKey);
+		}
+		// Persist lên server nếu có callback
+		if (onUnitCreate) {
+			const result = await onUnitCreate(trimmed);
+			if (result) {
+				// Thay option tạm bằng option thật từ server (value = unit._id)
+				const idx = createdUnitOptions.findIndex((o) => o.value === tempValue);
+				if (idx >= 0) {
+					createdUnitOptions[idx] = { value: result.value, label: result.name, name: result.name, unitId: result.unitId };
+				}
+				// Cập nhật unit selection sang giá trị thật
+				if (unit) {
+					unit.selection = result.value;
+					unit.unitId = result.unitId ?? '';
+					unit.name = result.name;
+					clearUnitIssue(unitKey);
+				}
+			}
+			// Nếu persist thất bại (result = null), giữ option tạm — user có thể thử lại
 		}
 	}
 
@@ -265,30 +290,36 @@
 	<div class="units-head"><span class="modal-field-label">{text.units}</span></div>
 	{#if value.units.length > 0}
 		<div class="units-rows">
-			{#each value.units as unit, index (unit.key)}
-				<div class="unit-card" data-test={`variant-unit-${index}`} data-unit-key={unit.key}>
-					{#if index === 0}
-						<!-- Base unit: single Select row (Yêu cầu 2) — không còn label/factor/giá (factor cố định 1, giá bán là field riêng của form) -->
-						<div class="units-row base-unit-row">
-							<Select
-								class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
-								placeholder={text.unitName} searchable clearable={false} allowCreate createOptionLabel={text.createUnit} onOptionCreate={(val, label) => createUnitOption(unit.key, label)} {disabled} onValueChange={(selected) => chooseUnit(unit.key, selected)}
-							/>
-						</div>
-					{:else}
-						<!-- Extended unit: field-row pattern — Badge STT trái, nút xoá phải, equation + barcode bên trong -->
-						<div class="unit-field-row" data-unit-key={unit.key}>
-							<Badge class="field-row-stt" label={String(index)} size="xs" variant="solid" color="primary" data-test={`variant-unit-stt-${index}`} />
-							<div class="unit-equation">
-								<span class="unit-leading-one">1</span>
-								<Select
-									class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
-									placeholder={text.unitName} searchable clearable={false} allowCreate createOptionLabel={text.createUnit} onOptionCreate={(val, label) => createUnitOption(unit.key, label)} {disabled} onValueChange={(selected) => chooseUnit(unit.key, selected)}
+			<!-- Base unit (index 0): single Select row — factor cố định 1, giá bán là field riêng của form -->
+			<div class="unit-card base-unit-card" data-test="variant-unit-0" data-unit-key={value.units[0]?.key}>
+				<div class="units-row base-unit-row">
+					<Select
+						class="unit-select" bind:value={value.units[0].selection} options={getVariantUnitOptions(value.units[0], value.units, allUnitOptions)}
+						placeholder={text.unitName} searchable clearable={false} allowCreate createOptionLabel={text.createUnit} onOptionCreate={(val, label) => createUnitOption(value.units[0].key, label)} {disabled} onValueChange={(selected) => chooseUnit(value.units[0].key, selected)}
+					/>
+				</div>
+				{#each unitErrors(value.units[0].key) as issue, issueIndex (`${issue.message}-${'barcode' in issue ? issue.barcode : 'code' in issue ? issue.code : ''}-${issueIndex}`)}<span class="field-error" role="alert">{'barcode' in issue && issue.barcode ? `${issue.barcode}: ` : 'code' in issue && issue.code ? `${issue.code}: ` : ''}{issueText(issue)}</span>{/each}
+			</div>
 
-								/>
+			<!-- Extended units group: field-row pattern — Badge STT (bắt đầu từ 1), nút xoá, equation 2 nửa cân bằng + barcode -->
+			{#if value.units.length > 1}
+				<div class="units-extended-group">
+					{#each value.units.slice(1) as unit, idx (unit.key)}
+						<div class="unit-card unit-field-row" data-unit-key={unit.key}>
+							<Badge class="field-row-stt" label={String(idx + 1)} size="xs" variant="solid" color="primary" data-test={`variant-unit-stt-${idx + 1}`} />
+							<div class="unit-equation">
+								<div class="unit-eq-side unit-eq-left">
+									<span class="unit-leading-one">1</span>
+									<Select
+										class="unit-select" bind:value={unit.selection} options={getVariantUnitOptions(unit, value.units, allUnitOptions)}
+										placeholder={text.unitName} searchable clearable={false} allowCreate createOptionLabel={text.createUnit} onOptionCreate={(val, label) => createUnitOption(unit.key, label)} {disabled} onValueChange={(selected) => chooseUnit(unit.key, selected)}
+									/>
+								</div>
 								<span class="unit-equals">=</span>
-								<Input class="unit-factor-input" type="number" bind:value={unit.factor} minNumber={2} placeholder={text.factor} {disabled} />
-								<span class="unit-base-name">{value.units[0]?.name || ''}</span>
+								<div class="unit-eq-side unit-eq-right">
+									<Input class="unit-factor-input" type="number" bind:value={unit.factor} minNumber={2} placeholder={text.factor} {disabled} />
+									<span class="unit-base-name">{value.units[0]?.name || ''}</span>
+								</div>
 							</div>
 							<Button variant="ghost" size="sm" color="error" class="field-row-remove" aria-label={text.removeUnit} onclick={() => removeUnit(unit.key)} disabled={disabled}><Icon icon="lucide:x" /></Button>
 							<div class="unit-barcode-row">
@@ -309,15 +340,15 @@
 								/>
 							</div>
 						</div>
-					{/if}
-					{#each unitErrors(unit.key) as issue, issueIndex (`${issue.message}-${'barcode' in issue ? issue.barcode : 'code' in issue ? issue.code : ''}-${issueIndex}`)}<span class="field-error" role="alert">{'barcode' in issue && issue.barcode ? `${issue.barcode}: ` : 'code' in issue && issue.code ? `${issue.code}: ` : ''}{issueText(issue)}</span>{/each}
+						{#each unitErrors(unit.key) as issue, issueIndex (`${issue.message}-${'barcode' in issue ? issue.barcode : 'code' in issue ? issue.code : ''}-${issueIndex}`)}<span class="field-error" role="alert">{'barcode' in issue && issue.barcode ? `${issue.barcode}: ` : 'code' in issue && issue.code ? `${issue.code}: ` : ''}{issueText(issue)}</span>{/each}
+					{/each}
+					<!-- Add-unit: full-width, nằm TRONG group extended -->
+					<Button class="unit-add-button" variant="outline" size="sm" onClick={addUnit} disabled={extendedInvalid || disabled} data-test="variant-add-unit">{text.addUnit}</Button>
 				</div>
-			{/each}
-			<!-- Add-unit ở DƯỚI CÙNG; chỉ enable khi các extended unit hiện có hợp lệ -->
-			<Button class="unit-add-button" variant="outline" size="sm" onClick={addUnit} disabled={extendedInvalid || disabled} data-test="variant-add-unit">{text.addUnit}</Button>
-			<p class="units-note">{text.unitsDescription}</p>
+			{/if}
 		</div>
 	{/if}
+	<p class="units-note">{text.unitsDescription}</p>
 </div>
 
 <div class="grid-2">
@@ -409,6 +440,17 @@
 		gap: 0.5rem;
 	}
 
+	/* Extended units group: viền dashed bao quanh, nút add-unit full-width bên trong */
+	.units-extended-group {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		border: 1px dashed var(--default-300);
+		border-radius: 0.75rem;
+		padding: 0.6rem;
+		background: var(--surface-1, transparent);
+	}
+
 	/* Extended unit = field-row (pattern SupplierDetailPanel): Badge STT + nút xoá nổi trên viền */
 	.unit-field-row {
 		position: relative;
@@ -434,7 +476,22 @@
 	}
 
 	:global(.unit-add-button.button-root) {
-		align-self: flex-start;
+		width: 100%;
+	}
+
+	/* Equation: chia 2 nửa cân bằng quanh dấu "=" */
+	.unit-eq-side {
+		flex: 1 1 0;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+
+	.unit-eq-side :global(.select-root),
+	.unit-eq-side :global(.input-root) {
+		flex: 1;
+		min-width: 0;
 	}
 
 	/* field-row-remove = Button ghost error (icon X do) - chi ep geometry hinh tron nho + nen dac mask vien card */
@@ -487,31 +544,31 @@
 		flex-wrap: nowrap; /* ép 1 hàng, không xuống dòng */
 	}
 
-	.unit-equation :global(.select-root) {
-		flex: 1;
-		min-width: 0; /* Select chiếm phần còn lại và co được khi khít chỗ */
-	}
-
 	.unit-leading-one,
 	.unit-equals {
-		color: var(--muted-foreground, #6b7280);
+		color: var(--foreground);
 		font-size: 0.875rem;
+		font-weight: 700;
 		flex-shrink: 0; /* không co text "1" và "=" */
 	}
 
-	:global(.unit-factor-input.input-root) {
-		flex: 0 0 5rem !important;
-		min-width: 0;
-	}
-
 	.unit-base-name {
-		color: var(--muted-foreground, #6b7280);
+		color: var(--foreground);
 		font-size: 0.8125rem;
+		font-weight: 600;
+		background: var(--surface-2);
+		border-radius: 0.375rem;
+		padding: 0.125rem 0.5rem;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		min-width: 0; /* cho phép co lại khi khít chỗ */
 		flex-shrink: 1;
+	}
+
+	:global(.unit-factor-input.input-root) {
+		flex: 0 0 5rem !important;
+		min-width: 0;
 	}
 
 	.unit-barcode-row {
@@ -547,6 +604,10 @@
 
 		.unit-base-name {
 			font-size: 0.75rem;
+		}
+
+		.unit-eq-side {
+			gap: 0.25rem;
 		}
 
 		.unit-barcode-row {

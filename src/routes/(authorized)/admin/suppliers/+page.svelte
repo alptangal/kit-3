@@ -3705,6 +3705,28 @@
 			if (import.meta.env.DEV) console.error('[admin/suppliers] unit catalog failed:', err);
 		}
 	}
+
+	// Callback persist unit mới từ allowCreate (VariantDetailPanel trong PO modal)
+	async function createPOUnitCatalog(name: string): Promise<{ value: string; unitId?: string; name: string } | null> {
+		if (!encryptionKeys) return null;
+		try {
+			const response = await encryption.fetchSecure('/api/admin/units/create', { method: 'POST', body: { name, status: 'active' } }, encryptionKeys);
+			if (!response.ok) {
+				// Nếu trùng tên — tìm trong poCatalogUnits
+				const existing = poCatalogUnits.find((u) => u.name.toLowerCase() === name.toLowerCase());
+				if (existing) return { value: existing.value, unitId: existing.unitId, name: existing.name };
+				return null;
+			}
+			const unit = (response.data as { unit?: { _id: string; name: string } } | undefined)?.unit;
+			if (!unit) return null;
+			// Thêm vào poCatalogUnits cục bộ để dùng ngay
+			poCatalogUnits = [...poCatalogUnits, { value: unit._id, unitId: unit._id, name: unit.name, label: unit.name }];
+			return { value: unit._id, unitId: unit._id, name: unit.name };
+		} catch (err) {
+			if (import.meta.env.DEV) console.error('[admin/suppliers] create unit catalog failed:', err);
+			return null;
+		}
+	}
 	async function validatePOVariantBarcodes(result: VariantSubmitResult): Promise<Array<{ code: string; unitKey?: string; message: string }> | undefined> {
 		if (!encryptionKeys) return [{ code: '', message: lang === 'vi' ? 'Phiên mã hoá chưa sẵn sàng.' : 'Encryption is not ready.' }];
 		type Owner = { variantId: string; unitId?: string | null; unitName?: string; ownerType?: 'base' | 'extended'; displayName?: string; sku?: string };
@@ -6624,6 +6646,7 @@
 					onProductDetail={() => { if (poVariantForm.productId) void openPOProductDetail(); }}
 					validateBarcodes={validatePOVariantBarcodes}
 					disabled={variantDetailBusy}
+					onUnitCreate={createPOUnitCatalog}
 				>
 					{#snippet image()}
 						<ImageUpload bind:value={poVariantForm.imageUrl} label={pageContents.poModal.vfImage[lang]} />
